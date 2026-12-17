@@ -54,7 +54,7 @@ are checked through Exchange when it is connected; the Graph contact lookup is a
 | Decision | Choice |
 |---|---|
 | D1 Scope | On-prem AD users only, synced or not. A synced user opened from the Entra or Exchange list is followed to AD by SID. Cloud-only users are out. |
-| D2 What changes | Names by default (first, last, full, display). "Also change the logon name and email" adds sAMAccountName, the UPN and the primary address. |
+| D2 What changes | Names by default (first, last, full, display). "Change the logon name" (sAMAccountName and UPN) and "Change the email address" (primary address, aliases) are separate options, each usable alone (changed 2026-12-17 at the user's request; ticking the logon name ticks the address too, untickable). An address-only change where the UPN equalled the old address warns that they will no longer match. |
 | D3 Old addresses | An option, "Keep the old addresses as aliases", ticked by default. Unticked removes every replaced address (with a warning that mail to them is rejected). |
 | D4 Stored references | The template default manager is stored by objectGUID too, as group references are. |
 | D5 Sync | A "Sync now" button, as for groups. |

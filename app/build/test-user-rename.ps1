@@ -209,10 +209,11 @@ Check 'an unchanged request has nothing to apply'             $false $c.CanApply
 Write-Host "`n--- checks: logon names ---"
 $full = Request 'Jane' 'Smith' 'Jane Smith' 'Jane Smith' 'jane.smith' 'jane.smith@contoso.com' 'jane.smith@contoso.com'
 $c = Run ($svc.CheckAsync($s, $full, $None))
-Check 'a full rename lists every change'                      $true ((@($c.Changes | ForEach-Object { $_.What }) -join '|') -like '*Pre-Windows 2000*User logon name*mailNickname*Primary email*New alias*Old address*')
+Check 'a full rename lists every change'                      $true ((@($c.Changes | ForEach-Object { $_.What }) -join '|') -like '*Pre-Windows 2000*User logon name*Primary email*New alias*Old address*mailNickname*')
 Check '  with no problems'                                    '' (Joined $c.Problems)
 Check '  warns what the user will notice'                     $true ((Joined $c.Warnings) -like '*OneDrive*sign out*')
 Check '  and that the home folder still has the old name'     $true ((Joined $c.Warnings) -like '*Home folder*\\files\home\jane.doe*')
+Check '  and no sign-in mismatch note, both changing'      $false ((Joined $c.Warnings) -like '*stays the user''s sign-in name*')
 $c = Run ($svc.CheckAsync($s, (Request 'Jane' 'Smith' 'Jane Smith' 'Jane Smith' 'jane.smith.from.sales' 'jane.smith@contoso.com' 'jane.smith@contoso.com'), $None))
 Check 'a logon name over 20 characters is refused'            $true ((Joined $c.Problems) -like '*at most 20*')
 [void]$f.ExistingSams.Add('jane.smith')
@@ -298,6 +299,29 @@ $f = UserFake; $svc = Service $f $graph $ex $null
 $s = Run ($svc.LoadAsync((Source $Origin::OnPremDn $JANE), $None))
 $o = Run ($svc.ApplyAsync($s, (Request 'Jane' 'Smith' 'Jane Smith' 'Jane Smith'), $None))
 Check 'a names-only rename writes only the changed names'     'sn,displayName' (@($f.Writes[0].Item2 | ForEach-Object { $_.LdapName }) -join ',')
+
+# The email address on its own: a new name and address, the same sign-in name.
+$f = UserFake; $f.StoreWrites = $true; $svc = Service $f $graph $ex $null
+$s = Run ($svc.LoadAsync((Source $Origin::OnPremDn $JANE), $None))
+$mailOnly = Request 'Jane' 'Smith' 'Jane Smith' 'Jane Smith' $null $null 'jane.smith@contoso.com'
+$c = Run ($svc.CheckAsync($s, $mailOnly, $None))
+$what = @($c.Changes | ForEach-Object { $_.What }) -join '|'
+Check 'the email can change without the logon name'           $false ($what -like '*Pre-Windows*' -or $what -like '*User logon name*')
+Check '  listing the address changes'                         $true ($what -like '*Primary email address*New alias*Old address*')
+Check '  and warning that the sign-in name stays as it was'   $true ((Joined $c.Warnings) -like '*jane.doe@contoso.com stays the user''s sign-in name*')
+Check '  but not that the user must sign in again'            $false ((Joined $c.Warnings) -like '*OneDrive*')
+$o = Run ($svc.ApplyAsync($s, $mailOnly, $None))
+Check 'an email-only rename writes the address and alias'     'sn,displayName,mail,proxyAddresses,mailNickname' (@($f.Writes[0].Item2 | ForEach-Object { $_.LdapName }) -join ',')
+Check '  with the old-name alias given a twin'                $true (@($f.Writes[0].Item2 | Where-Object { $_.LdapName -eq 'proxyAddresses' })[0].Values -ccontains 'smtp:jane.smith@danner.com')
+Check '  and leaves the logon names alone'                    'jane.doe|jane.doe@contoso.com|jane.smith@contoso.com' "$($o.ActualSamAccountName)|$($o.ActualUpn)|$($o.ActualPrimaryAddress)"
+# And the logon name without the address.
+$f = UserFake; $svc = Service $f $graph $ex $null
+$s = Run ($svc.LoadAsync((Source $Origin::OnPremDn $JANE), $None))
+$logonOnly = Request 'Jane' 'Smith' 'Jane Smith' 'Jane Smith' 'jane.smith' 'jane.smith@contoso.com' $null
+$c = Run ($svc.CheckAsync($s, $logonOnly, $None))
+Check 'a logon-only rename does not warn about the match'     $false ((Joined $c.Warnings) -like '*stays the user''s sign-in name*')
+$o = Run ($svc.ApplyAsync($s, $logonOnly, $None))
+Check '  and writes no address'                               'sn,displayName,sAMAccountName,userPrincipalName,mailNickname' (@($f.Writes[0].Item2 | ForEach-Object { $_.LdapName }) -join ',')
 $f = UserFake; [void]$f.FailWritesFor.Add($JANE); $svc = Service $f $graph $ex $null
 $s = Run ($svc.LoadAsync((Source $Origin::OnPremDn $JANE), $None))
 $o = Run ($svc.ApplyAsync($s, $full, $None))
@@ -371,7 +395,8 @@ $vm.LastName = 'Smith'
 Check 'the full and display name follow the last name'        'Jane Smith|Jane Smith' "$($vm.Name)|$($vm.DisplayName)"
 Check '  but the logon names do not, unasked'                 'jane.doe|jane.doe@contoso.com' "$($vm.SamAccountName)|$($vm.Upn)"
 $vm.ChangeLogon = $true
-Check 'ticking the box suggests new logon names and address'  'jane.smith|jane.smith@contoso.com|jane.smith@contoso.com' "$($vm.SamAccountName)|$($vm.Upn)|$($vm.NewAddress)"
+Check 'ticking the logon name suggests new logon names'       'jane.smith|jane.smith@contoso.com' "$($vm.SamAccountName)|$($vm.Upn)"
+Check '  and ticks the address too, with a new one'           'True|jane.smith@contoso.com' "$($vm.ChangeAddress)|$($vm.NewAddress)"
 $vm.LastName = 'Smythe'
 Check '  which keep following the name'                       'jane.smythe|jane.smythe@contoso.com' "$($vm.SamAccountName)|$($vm.NewAddress)"
 $vm.SamAccountName = 'jsmythe'
@@ -379,8 +404,16 @@ $vm.LastName = 'Smith'
 Check '  until one is edited by hand'                         'jsmythe' $vm.SamAccountName
 Check '  and then the UPN and address follow what was typed'  'jsmythe@contoso.com|jsmythe@contoso.com' "$($vm.Upn)|$($vm.NewAddress)"
 $vm.ChangeLogon = $false
-Check 'unticking puts the logon names and address back'       'jane.doe|jane.doe@contoso.com|jane.doe@contoso.com' "$($vm.SamAccountName)|$($vm.Upn)|$($vm.NewAddress)"
-Check '  and a names-only request carries no logon change'    'False||' "$($vm.BuildRequest().ChangeLogon)|$($vm.BuildRequest().SamAccountName)|$($vm.BuildRequest().NewPrimaryAddress)"
+Check 'unticking the logon name puts it back'                 'jane.doe|jane.doe@contoso.com' "$($vm.SamAccountName)|$($vm.Upn)"
+Check '  leaving the address to its own box'                  'True|jane.smith@contoso.com' "$($vm.ChangeAddress)|$($vm.NewAddress)"
+Check '  so an email-only request is possible'                'False||jane.smith@contoso.com' "$($vm.BuildRequest().ChangeLogon)|$($vm.BuildRequest().SamAccountName)|$($vm.BuildRequest().NewPrimaryAddress)"
+$vm.ChangeAddress = $false
+Check 'unticking the address puts it back'                    'jane.doe@contoso.com' $vm.NewAddress
+Check '  and a names-only request carries neither'            'False||' "$($vm.BuildRequest().ChangeLogon)|$($vm.BuildRequest().SamAccountName)|$($vm.BuildRequest().NewPrimaryAddress)"
+$vmMail = UserVm (UserFake) $null
+[void](Run ($vmMail.LoadAsync()))
+$vmMail.LastName = 'Smith'; $vmMail.ChangeAddress = $true
+Check 'ticking only the address suggests one from the new name' 'jane.smith@contoso.com|jane.doe' "$($vmMail.NewAddress)|$($vmMail.SamAccountName)"
 $vm.ChangeLogon = $true
 $vm.KeepOldAddress = $false
 Check 'not keeping the old address is in the request'         $false $vm.BuildRequest().KeepOldAddresses
@@ -430,9 +463,10 @@ $w = [UnifiedDirectoryManager.Views.Dialogs.RenameUserWindow]::new()
 $w.DataContext = $vm; $w.Left = -4000; $w.ShowActivated = $false; $w.Show()
 for ($i = 0; $i -lt 20; $i++) { Pump }
 Check 'the names are always there'                            "$($V::Visible)|$($V::Visible)|$($V::Visible)|$($V::Visible)" "$($w.FindName('FirstNameBox').Visibility)|$($w.FindName('LastNameBox').Visibility)|$($w.FindName('NameBox').Visibility)|$($w.FindName('DisplayNameBox').Visibility)"
-Check '  the logon names only once asked for'                 "$($V::Collapsed)|$($V::Collapsed)|$($V::Collapsed)" "$($w.FindName('SamBox').Visibility)|$($w.FindName('UpnBox').Visibility)|$($w.FindName('AddressBox').Parent.Visibility)"
+Check '  the logon names and address only once asked for'     "$($V::Collapsed)|$($V::Collapsed)|$($V::Collapsed)" "$($w.FindName('SamBox').Visibility)|$($w.FindName('UpnBox').Visibility)|$($w.FindName('AddressBox').Visibility)"
+Check '  the email address is its own option'                 "$($V::Visible)|$($V::Visible)" "$($w.FindName('ChangeLogonBox').Visibility)|$($w.FindName('ChangeAddressBox').Visibility)"
 $vm.ChangeLogon = $true; Pump
-Check '  and then with the address and the keep-old option'   "$($V::Visible)|$($V::Visible)|$($V::Visible)|$($V::Visible)" "$($w.FindName('SamBox').Visibility)|$($w.FindName('UpnBox').Visibility)|$($w.FindName('AddressBox').Parent.Visibility)|$($w.FindName('KeepOldAddressBox').Visibility)"
+Check '  and then with the address and the keep-old option'   "$($V::Visible)|$($V::Visible)|$($V::Visible)|$($V::Visible)" "$($w.FindName('SamBox').Visibility)|$($w.FindName('UpnBox').Visibility)|$($w.FindName('AddressBox').Visibility)|$($w.FindName('KeepOldAddressBox').Visibility)"
 Check '  which is ticked to begin with'                       $true $w.FindName('KeepOldAddressBox').IsChecked
 $w.Close(); Pump
 

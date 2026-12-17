@@ -122,10 +122,9 @@ public sealed class UserRenameService
         var last = (r.LastName ?? string.Empty).Trim();
         var name = (r.Name ?? string.Empty).Trim();
         var display = (r.DisplayName ?? string.Empty).Trim();
-        if (!r.ChangeLogon) return new Plan(first, last, name, display, null, null, null, null, null);
-
-        var sam = (r.SamAccountName ?? string.Empty).Trim();
-        var upn = (r.Upn ?? string.Empty).Trim();
+        // The logon names change only when asked; the address is asked for separately, so either can change alone.
+        string? sam = r.ChangeLogon ? (r.SamAccountName ?? string.Empty).Trim() : null;
+        string? upn = r.ChangeLogon ? (r.Upn ?? string.Empty).Trim() : null;
         string? primary = (r.NewPrimaryAddress ?? string.Empty).Trim();
         if (primary.Length == 0 || !s.HasAddress
             || string.Equals(primary, s.PrimaryAddress, StringComparison.Ordinal)) primary = null;
@@ -133,7 +132,9 @@ public sealed class UserRenameService
         UserNaming.AddressPlan? addresses = null;
         if (primary is not null && GroupNaming.AddressProblem(primary) is null)
         {
-            var map = UserNaming.LocalPartMap(s.PrimaryAddress, primary, s.SamAccountName, sam, s.Upn, upn);
+            // A name that is not changing maps to itself, so with the logon name kept only the aliases made from
+            // the old address get a new-name twin.
+            var map = UserNaming.LocalPartMap(s.PrimaryAddress, primary, s.SamAccountName, sam ?? s.SamAccountName, s.Upn, upn ?? s.Upn);
             addresses = UserNaming.PlanProxyAddresses(s.Addresses, s.PrimaryAddress, primary, map, r.KeepOldAddresses);
         }
 
@@ -141,7 +142,8 @@ public sealed class UserRenameService
         string? nickname = null;
         if (!string.IsNullOrWhiteSpace(s.MailNickname))
         {
-            if (string.Equals(s.MailNickname, s.SamAccountName, StringComparison.OrdinalIgnoreCase) && sam.Length > 0) nickname = sam;
+            var samChanges = !string.IsNullOrEmpty(sam) && !string.Equals(sam, s.SamAccountName, StringComparison.OrdinalIgnoreCase);
+            if (samChanges && string.Equals(s.MailNickname, s.SamAccountName, StringComparison.OrdinalIgnoreCase)) nickname = sam;
             else if (primary is not null && s.PrimaryAddress is { } old
                      && string.Equals(s.MailNickname, GroupNaming.LocalPart(old), StringComparison.OrdinalIgnoreCase))
                 nickname = GroupNaming.LocalPart(primary);
@@ -185,15 +187,19 @@ public sealed class UserRenameService
             changes.Add(new("Display name", Blank(s.DisplayName), Blank(p.DisplayName)));
 
         // The cloud copy, found by SID: it says whether the user is synced, and which cloud objects are the user itself.
+        var addressAsked = !string.IsNullOrWhiteSpace(r.NewPrimaryAddress);
         CloudUserNaming? cloudSelf = null;
-        if (r.ChangeLogon && _graph.IsSignedIn && !string.IsNullOrWhiteSpace(s.Sid))
+        if ((r.ChangeLogon || addressAsked) && _graph.IsSignedIn && !string.IsNullOrWhiteSpace(s.Sid))
             cloudSelf = await Try(() => _graph.GetUserNamingByOnPremSidAsync(s.Sid!, ct), warnings, "where the user is in Microsoft 365");
 
-        if (r.ChangeLogon)
-        {
-            await CheckLogonAsync(s, p, cloudSelf, problems, warnings, changes, ct);
-            await CheckAddressesAsync(s, p, r, cloudSelf, problems, warnings, changes, ct);
-        }
+        if (r.ChangeLogon) await CheckLogonAsync(s, p, cloudSelf, problems, warnings, changes, ct);
+        if (addressAsked) await CheckAddressesAsync(s, p, r, cloudSelf, problems, warnings, changes, ct);
+        if (p.MailNickname is not null)
+            changes.Add(new("Email alias (mailNickname)", s.MailNickname ?? string.Empty, p.MailNickname));
+
+        // The address changing while the sign-in name stays: worth saying only when the two matched until now.
+        if (!r.ChangeLogon && p.Primary is not null && string.Equals(s.Upn, s.PrimaryAddress, StringComparison.OrdinalIgnoreCase))
+            warnings.Add($"{s.Upn} stays the user's sign-in name while the email address becomes {p.Primary}. Microsoft recommends the two match, so the user knows which to type. Tick “Change the logon name” as well if they should.");
 
         if (changes.Count > 0)
             warnings.Add(s.RedirectedFromCloud || cloudSelf is not null
@@ -279,8 +285,6 @@ public sealed class UserRenameService
             if (s.HasServicePrincipalName)
                 warnings.Add("This account has a service principal name, so a service probably runs as it. Anything that signs in as the old logon name will stop working.");
         }
-        if (p.MailNickname is not null)
-            changes.Add(new("Email alias (mailNickname)", s.MailNickname ?? string.Empty, p.MailNickname));
     }
 
     private async Task CheckAddressesAsync(UserRenameSubject s, Plan p, UserRenameRequest r, CloudUserNaming? cloudSelf,
@@ -397,17 +401,18 @@ public sealed class UserRenameService
         {
             if (!string.IsNullOrEmpty(p.Sam)) SetOrClear("sAMAccountName", "Pre-Windows 2000 logon name", s.SamAccountName, p.Sam);
             if (!string.IsNullOrEmpty(p.Upn)) SetOrClear("userPrincipalName", "User logon name (UPN)", s.Upn, p.Upn);
-            if (p.Primary is not null && p.Addresses is not null)
-            {
-                writes.Add(new PendingChange { Op = ChangeOp.Set, LdapName = "mail", FriendlyName = "Email address", Values = { p.Primary } });
-                writes.Add(new PendingChange
-                {
-                    Op = ChangeOp.Set, LdapName = "proxyAddresses", FriendlyName = "Proxy addresses",
-                    Values = p.Addresses.Addresses.ToList(),
-                });
-            }
-            if (p.MailNickname is not null) SetOrClear("mailNickname", "Email alias", s.MailNickname ?? string.Empty, p.MailNickname);
         }
+        // The address, with or without the logon names.
+        if (p.Primary is not null && p.Addresses is not null)
+        {
+            writes.Add(new PendingChange { Op = ChangeOp.Set, LdapName = "mail", FriendlyName = "Email address", Values = { p.Primary } });
+            writes.Add(new PendingChange
+            {
+                Op = ChangeOp.Set, LdapName = "proxyAddresses", FriendlyName = "Proxy addresses",
+                Values = p.Addresses.Addresses.ToList(),
+            });
+        }
+        if (p.MailNickname is not null) SetOrClear("mailNickname", "Email alias", s.MailNickname ?? string.Empty, p.MailNickname);
 
         if (writes.Count > 0)
         {

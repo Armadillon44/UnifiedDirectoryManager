@@ -14,8 +14,8 @@ public sealed record RenameNamingChoice(string Label, UserTemplate? Template)
 }
 
 /// <summary>
-/// The Rename User dialog. Names always; the logon names and email address only when "Also change the logon name
-/// and email" is ticked. Derived fields follow the first and last name until the operator edits one, using the
+/// The Rename User dialog. Names always; the logon names when "Change the logon name" is ticked, and the email address
+/// when "Change the email address" is, each without the other if wanted. Derived fields follow the first and last name until the operator edits one, using the
 /// chosen naming template's patterns, and every check and write is left to <see cref="UserRenameService"/>.
 /// </summary>
 public partial class RenameUserViewModel : ObservableObject
@@ -68,7 +68,7 @@ public partial class RenameUserViewModel : ObservableObject
     [ObservableProperty] private string _status = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowForm), nameof(HasAddress), nameof(CurrentLogon), nameof(CurrentAddress))]
+    [NotifyPropertyChangedFor(nameof(ShowForm), nameof(HasAddress), nameof(ShowAddress), nameof(CurrentLogon), nameof(CurrentAddress))]
     private UserRenameSubject? _subject;
 
     public ObservableCollection<RenameNamingChoice> NamingChoices { get; } = new();
@@ -79,9 +79,17 @@ public partial class RenameUserViewModel : ObservableObject
     [ObservableProperty] private string _name = string.Empty;
     [ObservableProperty] private string _displayName = string.Empty;
 
+    /// <summary>Change the pre-Windows 2000 logon name and the UPN.</summary>
+    [ObservableProperty] private bool _changeLogon;
+
+    /// <summary>
+    /// Change the primary email address. Independent of <see cref="ChangeLogon"/>: a user who keeps their sign-in
+    /// name can still take a new address (a name change, say). Ticking the logon name ticks this too, because
+    /// Microsoft recommends the two change together; it can be unticked.
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowAddress))]
-    private bool _changeLogon;
+    private bool _changeAddress;
 
     [ObservableProperty] private string _samAccountName = string.Empty;
     [ObservableProperty] private string _upn = string.Empty;
@@ -94,7 +102,7 @@ public partial class RenameUserViewModel : ObservableObject
 
     public bool ShowForm => Subject is not null;
     public bool HasAddress => Subject?.HasAddress == true;
-    public bool ShowAddress => ChangeLogon && HasAddress;
+    public bool ShowAddress => ChangeAddress && HasAddress;
     public string CurrentLogon => Subject is null ? string.Empty : $"{Subject.SamAccountName}  ·  {Subject.Upn}";
     public string CurrentAddress => Subject?.PrimaryAddress ?? string.Empty;
 
@@ -131,6 +139,7 @@ public partial class RenameUserViewModel : ObservableObject
             Name = s.Name;
             DisplayName = s.DisplayName;
             ChangeLogon = false;
+            ChangeAddress = false;
             SamAccountName = s.SamAccountName;
             Upn = s.Upn;
             NewAddress = s.PrimaryAddress ?? string.Empty;
@@ -201,13 +210,15 @@ public partial class RenameUserViewModel : ObservableObject
         return (name, display, sam, suggested.Upn, address);
     }
 
-    partial void OnFirstNameChanged(string value) => Follow(force: false);
-    partial void OnLastNameChanged(string value) => Follow(force: false);
-    partial void OnSelectedNamingChoiceChanged(RenameNamingChoice? value) => Follow(force: false);
-    partial void OnSamAccountNameChanged(string value) => Follow(force: false);
+    partial void OnFirstNameChanged(string value) => Follow();
+    partial void OnLastNameChanged(string value) => Follow();
+    partial void OnSelectedNamingChoiceChanged(RenameNamingChoice? value) => Follow();
+    partial void OnSamAccountNameChanged(string value) => Follow();
 
     /// <summary>Moves each derived field that still holds its last suggestion on to the new one.</summary>
-    private void Follow(bool force)
+    /// <param name="forceLogon">Put the suggested logon names in even over what is there (the box was just ticked).</param>
+    /// <param name="forceAddress">The same for the address.</param>
+    private void Follow(bool forceLogon = false, bool forceAddress = false)
     {
         if (_filling || Subject is null) return;
         var d = Derive();
@@ -215,25 +226,42 @@ public partial class RenameUserViewModel : ObservableObject
         { _nameSuggestion = d.Name; Name = d.Name; }
         if (_displaySuggestion is not null && string.Equals(DisplayName, _displaySuggestion, StringComparison.Ordinal))
         { _displaySuggestion = d.Display; DisplayName = d.Display; }
-        if (!ChangeLogon) return;
-        if (force || (_samSuggestion is not null && string.Equals(SamAccountName, _samSuggestion, StringComparison.Ordinal)))
-        { _samSuggestion = d.Sam; SamAccountName = d.Sam; }
-        if (force || (_upnSuggestion is not null && string.Equals(Upn, _upnSuggestion, StringComparison.Ordinal)))
-        { _upnSuggestion = d.Upn; Upn = d.Upn; }
-        if (HasAddress && d.Address is not null
-            && (force || (_addressSuggestion is not null && string.Equals(NewAddress, _addressSuggestion, StringComparison.Ordinal))))
+        if (ChangeLogon)
+        {
+            if (forceLogon || (_samSuggestion is not null && string.Equals(SamAccountName, _samSuggestion, StringComparison.Ordinal)))
+            { _samSuggestion = d.Sam; SamAccountName = d.Sam; }
+            if (forceLogon || (_upnSuggestion is not null && string.Equals(Upn, _upnSuggestion, StringComparison.Ordinal)))
+            { _upnSuggestion = d.Upn; Upn = d.Upn; }
+        }
+        if (ChangeAddress && HasAddress && d.Address is not null
+            && (forceAddress || (_addressSuggestion is not null && string.Equals(NewAddress, _addressSuggestion, StringComparison.Ordinal))))
         { _addressSuggestion = d.Address; NewAddress = d.Address; }
     }
 
     partial void OnChangeLogonChanged(bool value)
     {
         if (_filling || Subject is null) return;
-        if (value) { Follow(force: true); return; }
-        // Unticked: the logon names and address go back to what the user has.
+        if (value)
+        {
+            Follow(forceLogon: true);
+            // Microsoft recommends the address change with the sign-in name; it stays separate, so it can be unticked.
+            if (HasAddress) ChangeAddress = true;
+            return;
+        }
+        // Unticked: the logon names go back to what the user has. The address is its own box.
         SamAccountName = Subject.SamAccountName;
         Upn = Subject.Upn;
+        _samSuggestion = _upnSuggestion = null;
+        Follow(); // an address still following the names follows the restored logon name
+    }
+
+    partial void OnChangeAddressChanged(bool value)
+    {
+        if (_filling || Subject is null) return;
+        if (value) { Follow(forceAddress: true); return; }
+        // Unticked: the address goes back to what the user has.
         NewAddress = Subject.PrimaryAddress ?? string.Empty;
-        _samSuggestion = _upnSuggestion = _addressSuggestion = null;
+        _addressSuggestion = null;
     }
 
     /// <summary>The request the form describes.</summary>
@@ -241,7 +269,7 @@ public partial class RenameUserViewModel : ObservableObject
         FirstName, LastName, Name, DisplayName, ChangeLogon,
         ChangeLogon ? SamAccountName : null,
         ChangeLogon ? Upn : null,
-        ChangeLogon && HasAddress ? NewAddress : null,
+        ChangeAddress && HasAddress ? NewAddress : null,
         KeepOldAddress);
 
     private bool CanRename() => Subject is not null && !IsBusy && !IsDone;

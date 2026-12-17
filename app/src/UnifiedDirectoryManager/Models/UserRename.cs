@@ -76,10 +76,13 @@ public sealed record UserRenameSubject
 
 /// <summary>What the operator asked for.</summary>
 /// <param name="ChangeLogon">
-/// False renames the names only (first, last, full and display name), which the user never notices. True also
-/// changes the pre-Windows 2000 logon name, the UPN and the primary email address.
+/// True changes the pre-Windows 2000 logon name and the UPN as well as the names (first, last, full and display
+/// name), which change on their own without the user noticing.
 /// </param>
-/// <param name="NewPrimaryAddress">The new primary address; null or unchanged leaves the addresses alone.</param>
+/// <param name="NewPrimaryAddress">
+/// The new primary address; null or unchanged leaves the addresses alone. Independent of
+/// <paramref name="ChangeLogon"/>: the address can change without the logon names, and they without it.
+/// </param>
 /// <param name="KeepOldAddresses">True keeps each replaced address as a secondary (an alias), so mail sent to it still arrives.</param>
 public sealed record UserRenameRequest(
     string FirstName, string LastName, string Name, string DisplayName,

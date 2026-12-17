@@ -78,7 +78,7 @@
                               IsChecked="{Binding ChangeLogon}"
                               IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}">
                         <TextBlock TextWrapping="Wrap">
-                            <Run Text="Also change the logon name and email. Now: " /><Run Text="{Binding CurrentLogon, Mode=OneWay}" FontWeight="SemiBold" />
+                            <Run Text="Change the logon name. Now: " /><Run Text="{Binding CurrentLogon, Mode=OneWay}" FontWeight="SemiBold" />
                         </TextBlock>
                     </CheckBox>
 
@@ -98,19 +98,25 @@
                              IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                              ToolTip="What the user signs in to Microsoft 365 with. The domain must be one the tenant has verified." />
 
-                    <TextBlock Grid.Row="8" Text="Email address" Foreground="#666" Margin="0,0,10,8" VerticalAlignment="Center"
-                               Visibility="{Binding ShowAddress, Converter={StaticResource BoolToVis}}" />
-                    <StackPanel Grid.Row="8" Grid.Column="1" Margin="0,0,0,8"
-                                Visibility="{Binding ShowAddress, Converter={StaticResource BoolToVis}}">
-                        <TextBox x:Name="AddressBox" Text="{Binding NewAddress, UpdateSourceTrigger=PropertyChanged}"
-                                 IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
-                                 ToolTip="The new primary address. Aliases made from the old name in other domains get a new-name counterpart too." />
-                        <TextBlock Foreground="#666" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0">
-                            <Run Text="Now: " /><Run Text="{Binding CurrentAddress, Mode=OneWay}" />
+                    <!-- The address is its own option: it can change without the logon names, and they without it. -->
+                    <CheckBox x:Name="ChangeAddressBox" Grid.Row="8" Grid.Column="1" Margin="0,6,0,8"
+                              IsChecked="{Binding ChangeAddress}"
+                              Visibility="{Binding HasAddress, Converter={StaticResource BoolToVis}}"
+                              IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}">
+                        <TextBlock TextWrapping="Wrap">
+                            <Run Text="Change the email address. Now: " /><Run Text="{Binding CurrentAddress, Mode=OneWay}" FontWeight="SemiBold" />
                         </TextBlock>
-                    </StackPanel>
+                    </CheckBox>
 
-                    <CheckBox x:Name="KeepOldAddressBox" Grid.Row="9" Grid.Column="1" Margin="0,0,0,8"
+                    <TextBlock Grid.Row="9" Text="New primary address" Foreground="#666" Margin="0,0,10,8" VerticalAlignment="Center"
+                               Visibility="{Binding ShowAddress, Converter={StaticResource BoolToVis}}" />
+                    <TextBox x:Name="AddressBox" Grid.Row="9" Grid.Column="1" Margin="0,0,0,8"
+                             Text="{Binding NewAddress, UpdateSourceTrigger=PropertyChanged}"
+                             Visibility="{Binding ShowAddress, Converter={StaticResource BoolToVis}}"
+                             IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                             ToolTip="Suggested from the new name. Aliases made from the old name in other domains get a new-name counterpart too." />
+
+                    <CheckBox x:Name="KeepOldAddressBox" Grid.Row="10" Grid.Column="1" Margin="0,0,0,8"
                               IsChecked="{Binding KeepOldAddress}"
                               Visibility="{Binding ShowAddress, Converter={StaticResource BoolToVis}}"
                               IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
