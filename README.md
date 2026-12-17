@@ -8,8 +8,7 @@ the things ADUC never had: reusable **new-user templates**, GUI **advanced searc
 Built with **WPF on .NET 10**. Ships as a **self-contained, single-file `.exe`** for **win-x64** and
 **win-arm64** — no .NET install required on the target machine (Windows 10 / 11).
 
-> **On master, not yet released (to be 2.3.10) — rename users and groups, and every user form has the same
-> fields.**
+> **v2.3.10 — rename users and groups, and every user form has the same fields.**
 >
 > **Rename…** works on users and on every kind of group, from the Action menu, the right-click menu, the
 > edit pane and the cloud panes. A group is renamed through whichever service owns it: AD for an on-prem or
@@ -27,8 +26,6 @@ Built with **WPF on .NET 10**. Ships as a **self-contained, single-file `.exe`**
 > **Add user…** dropped the details typed into it, New User's **Other attributes** picker could not set an
 > attribute, and a distribution list opened from Entra ID offered edits Graph always refuses. New User, Copy
 > User and Bulk Create now refuse a logon name over 20 characters, which AD only refused at the write.
->
-> Not yet tried against a live domain controller or tenant.
 >
 > **v2.3.9 — group changes wait for Save, and you can see when it is working.**
 >
