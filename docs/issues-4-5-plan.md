@@ -1,6 +1,10 @@
 # Simple search, and a record of removed members ([#5](../../issues/5), [#4](../../issues/4))
 
-Status: **reviewed and locked.** Decisions D1–D9 below are settled; the work follows the sequencing at the end.
+Status: **reviewed and locked, not started** (as of 2.3.10, 2026-12-17; issues #4 and #5 are still open). Decisions
+D1–D9 below are settled; the work follows the sequencing at the end. Written against 2.3.0 in August 2026 and
+kept on branch `feature/issues-4-5` until it was merged here on 2026-12-17. The edit pane, the object list and
+the membership code have all changed since (2.3.2 to 2.3.10), so recheck every file, line and behaviour this
+plan cites before starting.
 
 Two unrelated issues, planned together because they are both small, both touch surfaces that have **no test
 coverage at all today**, and both turn out to have a hidden dependency that the issue text does not mention.

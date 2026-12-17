@@ -13,8 +13,8 @@ against the original with `git show ac09e77:<path>` rather than trusting it agai
 ## Status
 
 Fixed on branches `fix/silent-failures-2.3.2`, `fix/review-batch-2`, `fix/review-batch-3` and
-`fix/review-batch-4`, each branched off the last. None was merged at the time of writing, so check whether
-they have landed before repeating any of it.
+`fix/review-batch-4`, each branched off the last. All four were merged into master and shipped in 2.3.2 and
+later; the branches were deleted on 2026-12-17. The commits named below are all on master.
 
 | # | Finding | State | Where |
 |---|---|---|---|

@@ -1,7 +1,10 @@
 # OneDrive at offboarding
 
-Status: **reviewed. D1–D8 locked; the design is gated on the Phase 0 spike.** See
-[`onedrive-phase0-spike.md`](onedrive-phase0-spike.md) for the procedure that unblocks it.
+Status: **reviewed, D1–D8 locked; not started** (as of 2.3.10, 2026-12-17). The design is gated on the Phase 0
+spike, which has not been run; see [`onedrive-phase0-spike.md`](onedrive-phase0-spike.md) for the procedure that
+unblocks it. The research behind it is in [`research/onedrive/`](research/onedrive/). Written in September 2026 and
+kept on branch `feature/onedrive-admin` until it was merged here on 2026-12-17; recheck the scenario code it
+cites before starting.
 
 The ask: when a Scenario terminates a user, deal with their OneDrive — ideally transferring it to someone else,
 such as their manager — reproducing Google Workspace's Drive ownership transfer as closely as possible. Open
