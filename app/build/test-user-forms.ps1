@@ -244,6 +244,49 @@ Check '  and the patterns'                            '{firstInitial}{last}|{fir
 $editor.NewTemplateCommand.Execute($null)
 Check 'a new template starts with the usual patterns' '{first}.{last}|{first} {last}|' "$($editor.SamPattern)|$($editor.DisplayPattern)|$($editor.Details.Company)"
 
+Write-Host "`n--- a user's logon name is at most 20 characters ---"
+# AD refuses a longer one only when the account is written; each creating form now refuses it first, and says
+# why. "christopher.vanderberg" is what {first}.{last} makes of a perfectly ordinary name: 22 characters.
+# Its own template: an earlier check saved Warehouse with a shorter {firstInitial}{last} pattern.
+$plainTpl = New-Object UnifiedDirectoryManager.Models.UserTemplate; $plainTpl.Name = 'Plain'
+$plainTpl.AttributeDefaults['sAMAccountName'] = '{first}.{last}'; $store.Save($plainTpl, $null)
+$long = NewUserVm; Choose $long 'Plain'
+$long.FirstName = 'Christopher'; $long.LastName = 'Vanderberg'; $long.TargetOu = 'OU=Staff,DC=contoso,DC=net'
+Pump
+Check 'New User says so as the name is typed'             $true ($long.SamProblem -like '*christopher.vanderberg*22 characters*at most 20*')
+$err = $null
+Check '  will not add it to a batch'                      $false ($long.ValidateForCapture([ref]$err))
+Check '  saying why'                                      $true ([string]$err -like '*at most 20*')
+[void](Run ($long.CreateCommand.ExecuteAsync($null)))
+Check '  and will not create it'                          $true ($long.Status -like '*at most 20*')
+$long.SamOverride = 'cvanderberg'; Pump
+Check 'a shorter override clears it'                      '' $long.SamProblem
+Check '  and the user can be added to a batch again'      $true ($long.ValidateForCapture([ref]$err))
+$cuLong = [UnifiedDirectoryManager.ViewModels.CopyUserViewModel]::new($f, $store, (New-Object UnifiedDirectoryManager.TestSupport.InertDialogService), $graph, $cloud, $settings, $SRC)
+[void](Run ($cuLong.LoadAsync()))
+$cuLong.SelectedNamingChoice = @($cuLong.NamingTemplates | Where-Object { $_.Label -eq 'Plain' })[0]
+$cuLong.FirstName = 'Christopher'; $cuLong.LastName = 'Vanderberg'
+Check 'Copy User says so under the box'                   $true ($cuLong.SamProblem -like '*22 characters*at most 20*')
+[void](Run ($cuLong.CreateCommand.ExecuteAsync($null)))
+Check '  and Copy User will not create it'                $true ($cuLong.Status -like '*at most 20*')
+$cuLong.SamAccountName = 'cvanderberg'
+Check '  until a shorter one is typed'                    '' $cuLong.SamProblem
+$bulkDlg = New-Object UnifiedDirectoryManager.TestSupport.InertDialogService; $bulkDlg.RecordAlerts = $true
+$bulkDir = New-Object UnifiedDirectoryManager.TestSupport.FakeDirectoryService
+# No creator or importer: a batch that got past validation would fail on the missing creator, not create anyone.
+$bulk = [UnifiedDirectoryManager.ViewModels.BulkCreateUsersViewModel]::new($bulkDir, $store, $bulkDlg,
+    (New-Object UnifiedDirectoryManager.TestSupport.InertGraphService), $null, $null, (New-Object UnifiedDirectoryManager.Services.AppSettings))
+$bulk.SelectedTemplate = @($bulk.Templates | Where-Object Name -eq 'Plain')[0]
+$bulk.TargetOu = 'OU=Staff,DC=contoso,DC=net'
+$longRow = [UnifiedDirectoryManager.ViewModels.BulkCreateRowViewModel]::new(); $longRow.FirstName = 'Christopher'; $longRow.LastName = 'Vanderberg'
+$okRow = [UnifiedDirectoryManager.ViewModels.BulkCreateRowViewModel]::new(); $okRow.FirstName = 'Ada'; $okRow.LastName = 'Lovelace'
+$bulk.Rows.Add($longRow); $bulk.Rows.Add($okRow)
+[void](Run ($bulk.RunCommand.ExecuteAsync($null)))
+$said = (@($bulkDlg.Alerts | ForEach-Object { $_.Item2 }) -join ' ')
+Check 'Bulk Create refuses the batch, naming the row'     $true ($said -like '*Row 1 (christopher.vanderberg)*22 characters*at most 20*')
+Check '  and not the row that is fine'                    $false ($said -like '*Row 2*')
+Check '  before writing anything'                         0 $bulkDir.Writes.Count
+
 Write-Host "`n--- every form shows the same fields ---"
 $app = [UnifiedDirectoryManager.App]::new(); $app.ShutdownMode = 'OnExplicitShutdown'; $app.InitializeComponent()
 $V = [System.Windows.Visibility]
@@ -260,6 +303,14 @@ function Fields($window) {
 $all = $boxes -join ','
 $nu = NewUserVm; Choose $nu 'Warehouse'
 Check 'New User, with a template'                     $all (Fields ([UnifiedDirectoryManager.Views.Dialogs.NewUserWindow]::new() | ForEach-Object { $_.DataContext = $nu; $_ }))
+# The logon-name problem shows under the box while it applies, and goes when it does not.
+$nuLong = NewUserVm; Choose $nuLong 'Plain'; $nuLong.FirstName = 'Christopher'; $nuLong.LastName = 'Vanderberg'
+$wl = [UnifiedDirectoryManager.Views.Dialogs.NewUserWindow]::new(); $wl.DataContext = $nuLong; $wl.Left = -4000; $wl.ShowActivated = $false; $wl.Show()
+for ($i = 0; $i -lt 10; $i++) { Pump }
+Check 'New User shows the logon-name problem under the box' $V::Visible $wl.FindName('SamProblemText').Visibility
+$nuLong.SamOverride = 'cvanderberg'; Pump; Pump
+Check '  and hides it once it is fixed'                    $V::Collapsed $wl.FindName('SamProblemText').Visibility
+$wl.Close(); Pump
 $nu2 = NewUserVm; Choose $nu2 ([UnifiedDirectoryManager.Services.TemplateChoice]::FromScratchLabel)
 Check 'New User, from scratch'                        $all (Fields ([UnifiedDirectoryManager.Views.Dialogs.NewUserWindow]::new() | ForEach-Object { $_.DataContext = $nu2; $_ }))
 Check 'Copy User'                                     $all (Fields ([UnifiedDirectoryManager.Views.Dialogs.CopyUserWindow]::new() | ForEach-Object { $_.DataContext = $cu; $_ }))

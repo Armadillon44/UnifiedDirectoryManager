@@ -25,7 +25,8 @@ Built with **WPF on .NET 10**. Ships as a **self-contained, single-file `.exe`**
 > department, company, office, telephone, description, address and country, plus any other attribute).
 > New User shows them with a template too, prefilled and editable. Fixed on the way: Bulk Create's
 > **Add user…** dropped the details typed into it, New User's **Other attributes** picker could not set an
-> attribute, and a distribution list opened from Entra ID offered edits Graph always refuses.
+> attribute, and a distribution list opened from Entra ID offered edits Graph always refuses. New User, Copy
+> User and Bulk Create now refuse a logon name over 20 characters, which AD only refused at the write.
 >
 > Not yet tried against a live domain controller or tenant.
 >

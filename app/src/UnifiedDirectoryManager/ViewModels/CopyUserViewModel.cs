@@ -238,6 +238,18 @@ public partial class CopyUserViewModel : ObservableObject
         finally { IsBusy = false; }
     }
 
+    /// <summary>
+    /// Why the logon name typed or suggested is not allowed (a user's is at most 20 characters, with none of the
+    /// characters AD forbids), or empty. Shown under the box as it changes, and checked again before creating.
+    /// </summary>
+    [ObservableProperty] private string _samProblem = string.Empty;
+
+    partial void OnSamAccountNameChanged(string value)
+    {
+        var sam = (value ?? string.Empty).Trim();
+        SamProblem = sam.Length == 0 ? string.Empty : UserNaming.SamProblem(sam) ?? string.Empty;
+    }
+
     partial void OnFirstNameChanged(string value) => ApplySuggestions();
     partial void OnLastNameChanged(string value) => ApplySuggestions();
 
@@ -351,6 +363,7 @@ public partial class CopyUserViewModel : ObservableObject
     private async Task CreateAsync()
     {
         if (string.IsNullOrWhiteSpace(SamAccountName)) { Status = "A logon name (sAMAccountName) is required."; return; }
+        if (UserNaming.SamProblem(SamAccountName.Trim()) is { } samError) { Status = samError; return; }
         if (string.IsNullOrWhiteSpace(TargetOu)) { Status = "A target OU (DN) is required."; return; }
 
         var attributes = BuildAttributes();

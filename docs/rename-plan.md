@@ -231,8 +231,10 @@ Verified in the 2.3.9 sources.
   Exchange tab, cloud groups on Member Of, and the pane's cloud and Exchange group changes. The scenario runner,
   Copy Groups, New Cloud Group and the main window's cloud lookups still go by UPN; they run after a sync in
   practice, so this was left.
-- **G4 open for creation.** Rename refuses a user logon name over 20 characters; New User, Copy User and Bulk
-  Create still derive one without a cap, so a long first.last name fails only when the DC refuses it.
+- **G4 closed (2026-12-17).** Rename, New User, Copy User and Bulk Create all refuse a user logon name over 20
+  characters (or with a character AD forbids) through the one rule, `UserNaming.SamProblem`. New User and Copy
+  User show the problem under the logon-name box as it is typed; Bulk Create names the row. A derived name is
+  refused rather than shortened, because `{sam}` also feeds the email and UPN patterns.
 - **G5 closed:** `DirectoryService.BuildRenamedDn` uses `EscapeDnValue` and trims the name.
 
 `CloudProvisioningService.cs:59` and `:89` also call `GetUserByUpnAsync`, but for a brand-new user under the

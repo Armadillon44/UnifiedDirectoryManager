@@ -238,6 +238,10 @@ public partial class BulkCreateUsersViewModel : ObservableObject
                 if (!string.IsNullOrWhiteSpace(resolved)) attrs[k] = resolved;
             }
 
+            // A user's logon name is at most 20 characters; AD would refuse a longer one only at the write.
+            if (UserNaming.SamProblem(attrs.TryGetValue("sAMAccountName", out var finalSam) ? finalSam : sam) is { } samError)
+            { problems.Add($"Row {idx} ({sam}): {samError} Edit the row and set Logon name override, or give the CSV a shorter Logon name (sAMAccountName)."); continue; }
+
             if (!attrs.TryGetValue("cn", out var cn) || string.IsNullOrWhiteSpace(cn))
             { problems.Add($"Row {idx} ({sam}): can’t derive a name (cn)."); continue; }
 

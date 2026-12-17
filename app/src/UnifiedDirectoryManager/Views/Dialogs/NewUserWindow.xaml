@@ -46,7 +46,10 @@
                          ToolTip="Optional. Unique to the person, so a template can't supply it — leave blank to write nothing." />
                 <TextBlock Text="Logon name override (sAMAccountName)" Style="{StaticResource FieldLabel}" />
                 <TextBox Text="{Binding SamOverride, UpdateSourceTrigger=PropertyChanged}"
-                         ToolTip="Leave blank to use the template pattern" />
+                         ToolTip="Leave blank to use the template pattern. At most 20 characters." />
+                <TextBlock x:Name="SamProblemText" Text="{Binding SamProblem}" Foreground="#B00020" FontSize="11"
+                           TextWrapping="Wrap" Margin="0,2,0,0"
+                           Visibility="{Binding SamProblem, Converter={StaticResource NonEmptyToVis}}" />
                 <TextBlock Text="UPN suffix (used to suggest UPN)" Style="{StaticResource FieldLabel}" />
                 <TextBox Text="{Binding UpnSuffix, UpdateSourceTrigger=PropertyChanged}"
                          ToolTip="e.g. lacrossefootwear.com or danner.com (routable domain for Entra sync)" />

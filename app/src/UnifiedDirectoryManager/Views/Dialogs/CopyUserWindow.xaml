@@ -41,7 +41,10 @@
                 <TextBlock Text="Display name" Style="{StaticResource FieldLabel}" />
                 <TextBox Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}" />
                 <TextBlock Text="Logon name (sAMAccountName)" Style="{StaticResource FieldLabel}" />
-                <TextBox Text="{Binding SamAccountName, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBox Text="{Binding SamAccountName, UpdateSourceTrigger=PropertyChanged}" ToolTip="At most 20 characters." />
+                <TextBlock x:Name="SamProblemText" Text="{Binding SamProblem}" Foreground="#B00020" FontSize="11"
+                           TextWrapping="Wrap" Margin="0,2,0,0"
+                           Visibility="{Binding SamProblem, Converter={StaticResource NonEmptyToVis}}" />
                 <TextBlock Text="User logon name (UPN)" Style="{StaticResource FieldLabel}" />
                 <TextBox Text="{Binding Upn, UpdateSourceTrigger=PropertyChanged}" />
                 <TextBlock Text="Email (mail)" Style="{StaticResource FieldLabel}" />

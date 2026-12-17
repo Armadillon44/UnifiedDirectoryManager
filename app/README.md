@@ -798,6 +798,16 @@ have, so picking an attribute there could not set it.
 A template's **default manager** is kept by GUID as well as DN, like its groups, so renaming or moving
 the manager, here or in ADUC, no longer breaks the template.
 
+### Logon names are at most 20 characters
+
+*(2.3.10.)* A user's pre-Windows 2000 logon name (`sAMAccountName`) can be at most 20 characters, and AD
+refuses a longer one only when the account is written. New User, Copy User and Bulk Create now refuse it
+first. New User and Copy User say so under the logon-name box as soon as the name would be too long, for
+example "christopher.vanderberg", which `{first}.{last}` makes of an ordinary name (22 characters). Type a
+shorter one in **Logon name override** (New User) or **Logon name** (Copy User). Bulk Create names the row; edit
+it, or give the CSV a shorter **Logon name (sAMAccountName)**. The name is refused rather than shortened,
+because the logon name also feeds the email address and UPN patterns.
+
 ### Building a user without a template
 
 *(2.3.5.)* **No template — start from scratch** is the first entry in the template dropdown. The

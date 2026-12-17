@@ -75,6 +75,19 @@ public partial class NewUserViewModel : ObservableObject
     }
 
     partial void OnDisplayNameChanged(string value) => RefreshPreview();
+
+    /// <summary>
+    /// Why the logon name the form would create is not allowed (a user's is at most 20 characters, with none of
+    /// the characters AD forbids), or empty. Shown under the override box as the names are typed, and checked
+    /// again before creating or adding to a batch: AD refuses such a name only at the write.
+    /// </summary>
+    [ObservableProperty] private string _samProblem = string.Empty;
+
+    /// <summary>The problem with a would-be logon name, worded for this form; null when there is none.</summary>
+    private static string? DescribeSamProblem(string? sam) =>
+        string.IsNullOrEmpty(sam) || UserNaming.SamProblem(sam) is not { } problem
+            ? null
+            : $"“{sam}”: {problem} Type a shorter one in Logon name override.";
     public ObservableCollection<PreviewRow> Preview { get; } = new();
 
     /// <summary>Editable group memberships — auto-filled from the template, then the operator can add/remove.
@@ -291,6 +304,7 @@ public partial class NewUserViewModel : ObservableObject
         var attrs = BuildAttributes();
         if (!attrs.TryGetValue("cn", out var cn) || string.IsNullOrWhiteSpace(cn)) { error = "Could not derive a common name (cn)."; return false; }
         if (!attrs.ContainsKey("sAMAccountName")) { error = "Could not derive a logon name (sAMAccountName)."; return false; }
+        if (DescribeSamProblem(attrs["sAMAccountName"]) is { } samError) { error = samError; return false; }
         var needsCloud = CloudGroups.Any(g => g.Include) || DistributionGroups.Any(g => g.Include) || IssueTap;
         if (needsCloud && string.IsNullOrWhiteSpace(Upn)) { error = "A routable UPN is required for cloud / Exchange groups or a Temporary Access Pass."; return false; }
         if (IssueTap && (TapLifetimeMinutes < 10 || TapLifetimeMinutes > 43200)) { error = "Temporary Access Pass lifetime must be 10–43200 minutes."; return false; }
@@ -518,6 +532,7 @@ public partial class NewUserViewModel : ObservableObject
         var attributes = BuildAttributes();
         if (!attributes.TryGetValue("cn", out var cn) || string.IsNullOrWhiteSpace(cn)) { Status = "Could not derive a common name (cn)."; return; }
         if (!attributes.ContainsKey("sAMAccountName")) { Status = "Could not derive a logon name (sAMAccountName)."; return; }
+        if (DescribeSamProblem(attributes["sAMAccountName"]) is { } samError) { Status = samError; return; }
 
         var cloudGroups = CloudGroups.Where(g => g.Include).Select(g => new CloudGroupRef { Id = g.Id, Name = g.Name }).ToList();
         var distributionGroups = DistributionGroups.Where(g => g.Include).Select(g => new DistributionGroupRef { Id = g.Id, Name = g.Name, Smtp = g.Smtp ?? string.Empty }).ToList();
@@ -938,8 +953,10 @@ public partial class NewUserViewModel : ObservableObject
     private void RefreshPreview()
     {
         Preview.Clear();
-        foreach (var (ldap, value) in BuildAttributes())
+        var attributes = BuildAttributes();
+        foreach (var (ldap, value) in attributes)
             Preview.Add(new PreviewRow(AttributeCatalog.Friendly(ldap), ldap, value));
+        SamProblem = DescribeSamProblem(attributes.TryGetValue("sAMAccountName", out var sam) ? sam : null) ?? string.Empty;
         foreach (var proxy in ResolvedProxies())
             Preview.Add(new PreviewRow("Proxy address", "proxyAddresses", proxy));
     }
