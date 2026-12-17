@@ -83,7 +83,7 @@ public partial class App : Application
         var scenarioRunner = new ScenarioRunner(_directory, graph, exchange);
 
         // One instance for the whole app: its lock is what stops two sweeps rewriting the same template at once.
-        var groupLinks = new GroupReferenceMaintenance(_directory, templates, scenarios);
+        var groupLinks = new ReferenceMaintenance(_directory, templates, scenarios);
 
         var dialogs = new DialogService(_directory, templates, scenarios, savedSearches, settingsStore, settings, graph, exchange, locator, credentials, scenarioRunner, groupLinks);
 

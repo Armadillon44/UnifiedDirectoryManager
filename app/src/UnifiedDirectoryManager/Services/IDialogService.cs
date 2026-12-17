@@ -174,6 +174,12 @@ public interface IDialogService
     /// </summary>
     GroupRenameOutcome? ShowRenameGroup(GroupRenameSource source);
 
+    /// <summary>
+    /// The Rename User dialog, for an on-prem AD user (a synced user opened from a cloud list is followed to AD).
+    /// Returns the outcome whenever anything was written, even partly; null when nothing was.
+    /// </summary>
+    UserRenameOutcome? ShowRenameUser(UserRenameSource source);
+
     /// <summary>Advanced search builder. Returns the query to run, or null if cancelled.</summary>
     /// <param name="pinning">Supplied by whoever owns the favourites; null hides the Pin button entirely.</param>
     SearchQuery? ShowAdvancedSearch(string defaultBaseDn, SavedSearchPinning? pinning = null);

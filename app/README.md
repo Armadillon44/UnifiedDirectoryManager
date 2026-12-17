@@ -193,7 +193,7 @@ list of what the app can do.
 - **Action** — everything you can do **to what you have selected**, and the only menu you need for
   that. It opens with a **New** submenu (User…, Bulk Create Users…, Group…, OU…), then:
   Properties… | Enable / Disable / Unlock Account(s), **Reset Password…** | Copy User…, Copy Groups
-  to User…, Save as Template… | Add to Groups…, Move to OU…, Rename Group…, Bulk Edit… | Export Group Members to
+  to User…, Save as Template… | Add to Groups…, Move to OU…, Rename…, Bulk Edit… | Export Group Members to
   CSV…, Append Group Members to CSV…, Run Scenario on Selected | Delete Selected….
   **In the cloud view the same menu shows the cloud vocabulary instead**: New ▸ Cloud Group…,
   Properties…, Enable / Disable Account(s), Revoke Sessions. Items a cloud object cannot have — there
@@ -429,6 +429,52 @@ object…" when nothing is selected and "Loading…" while an object loads; the 
   channel, so it works without LDAPS. Unlock writes `lockoutTime = 0`. The new password is **never
   written to the log**.
 
+## Renaming users
+
+**Rename** *(2.3.10.)*: select one user and use **Action ▸ Rename…**, **Rename…** on the row's right-click
+menu, or the **Rename…** button in the edit pane. A synced user in the Entra ID list, and a mailbox in the
+Exchange Online list, have a **Rename…** button too. Every name of a synced user is mastered in Active
+Directory, so the dialog follows the user there by its SID. A cloud-only user can't be renamed here.
+
+By default the dialog changes the **names only**: first name, last name, **full name** (the name in the tree)
+and **display name**. The user notices nothing; they sign in and receive mail as before. The full and display
+name follow the first and last name as you type, using the naming convention the user was made with (the
+dialog picks the template whose logon-name pattern gives the user's current logon name; choose another if it
+guessed wrong), until you edit one yourself.
+
+**Also change the logon name and email** adds the pre-Windows 2000 logon name, the user logon name (UPN) and
+the primary email address, each suggested from the new name. Type a logon name of your own and the UPN and
+address follow what you typed. The address list is planned for you:
+
+- the new address becomes the primary;
+- each alias made from the old name gets a new-name twin at the same domain
+  (`jane.doe@danner.com` gets `jane.smith@danner.com`);
+- **Keep the old addresses as aliases**, ticked by default, keeps every replaced address so mail sent to it
+  still arrives. Untick it to remove them; mail sent to a removed address is rejected, and the dialog warns;
+- X500 addresses and aliases not made from the old name are left alone.
+
+Changing the logon name affects the user: their OneDrive address changes (old links to it stop working),
+Office and Teams need them to sign out and back in, the Authenticator app may show a second account, and
+saved passwords or scripts that use the old name need the new one. The dialog says so, and suggests doing it
+outside working hours, as Microsoft does.
+
+**Before anything is written** the dialog checks the full name among the objects in the OU, the pre-Windows
+2000 name (a user's can be at most 20 characters) in the domain, the UPN in Active Directory and Microsoft
+365 (and, for a synced user, that its domain is verified in the tenant), and every new address in Active
+Directory, Microsoft 365 and Exchange Online, never counting the user's own cloud copy as a clash. It warns
+about a home folder, profile path or logon script named after the old logon name, which AD does not rename,
+and about an account a service runs as. Then it lists every change and asks you to confirm.
+
+Everything but the full name goes in **one** directory write, so a refusal changes nothing; the full name
+follows as a second write. If that second write is refused, the dialog says the other names were changed
+and the full name was not, and **Rename** again finishes only what is left. Templates that have the user as
+their default manager, and scenarios that forward mail to the user, are updated. When an Entra Connect server
+is set up the dialog offers **Sync now**. Every rename is written to the log with the old and new values.
+
+**The cloud follows by SID.** The edit pane's **Cloud** tab, **Exchange** tab and cloud groups on **Member
+Of** now find the user's cloud account by its SID first, and the UPN only after that. They keep working in
+the minutes before a new UPN reaches Microsoft 365, when a lookup by UPN would report the user as not there.
+
 ## Organizational units
 
 Right-click an OU or the domain root in the tree:
@@ -471,7 +517,7 @@ happens they are retried one at a time, so the legal ones land and the warning c
 explanation (Active Directory requires an intermediate hop through Universal), rather than being
 sent to the directory to fail.
 
-**Rename** *(2.3.10.)*: select one group and use **Action ▸ Rename Group…**, **Rename…** on the row's
+**Rename** *(2.3.10.)*: select one group and use **Action ▸ Rename…**, **Rename…** on the row's
 right-click menu, the **Rename…** button in the edit pane, or the **Rename…** button on a cloud group's
 properties. One dialog renames every kind of group, through whichever service owns it:
 
@@ -674,9 +720,12 @@ Every object's outcome is reported individually and one failure never aborts the
 ## New-user templates
 
 Create / save / recall / edit / delete templates (**User Templates…** button, **Tools ▸ User
-Templates…**, or from the New User wizard). A template stores a target OU, a UPN suffix, a country
-(pick by friendly name; it stores `co`, `c`, and `countryCode` together), attribute defaults with
-**tokens**, and groups to add. Supported tokens:
+Templates…**, or from the New User wizard). A template stores a target OU, a UPN suffix, the logon-name,
+display-name, email, UPN and proxy-address patterns, the default details a new user gets (the same fields
+as New User and Copy User: job title, department, company, office, telephone, description, street, city,
+state, ZIP and country, plus **Other attributes** for anything else), a default manager, and groups to add.
+The country is picked by friendly name and stored as `co`, `c` and `countryCode` together. Every value
+can use **tokens**:
 `{first} {last} {middle} {firstInitial} {lastInitial} {middleInitial} {initials} {sam} {upnSuffix}`
 (e.g. `sAMAccountName = {firstInitial}{last}`, `userPrincipalName = {sam}@{upnSuffix}`).
 
@@ -719,12 +768,30 @@ Three things worth knowing:
 Until you set one, every window behaves as it always did: New User and Bulk Create open on the first
 template by name, and Copy user on **Standard User** — which used to be hardcoded and is now just the
 fallback when no default is set.
+### The same fields in every user form
+
+*(2.3.10.)* New User, Copy User, a Bulk Create row and the template editor all show the same details:
+job title, department, company, office, telephone, description, street, city, state, ZIP and country,
+and **Add attribute…** for anything else in the attribute catalogue. It is one shared set of fields, so
+they can't drift apart again.
+
+In **New User** the details are shown whichever template is chosen, filled in from the template, and
+editable. They used to be hidden once a template was picked, so a title or description that differed
+from the template could not be set. The form owns what it shows: clear a field the template filled and
+it stays empty, rather than the template's value coming back unseen. Switching template replaces only
+what you haven't typed over. There is also a **Display name** box, which follows the template's
+pattern until you edit it.
+
+The **Other attributes** picker now works: its value pointed at a property the attribute list doesn't
+have, so picking an attribute there could not set it.
+
+A template's **default manager** is kept by GUID as well as DN, like its groups, so renaming or moving
+the manager, here or in ADUC, no longer breaks the template.
+
 ### Building a user without a template
 
-*(2.3.5.)* **No template — start from scratch** is the first entry in the template dropdown. Choosing
-it reveals a **Details (optional)** block — job title, department, company, office, telephone,
-description — and an **Add attribute…** button that reaches the rest of the attribute catalogue, the
-same control the template editor uses. Anything left blank is simply not written.
+*(2.3.5.)* **No template — start from scratch** is the first entry in the template dropdown. The
+details are empty then, and anything left blank is simply not written.
 
 New User used to *require* a template, and the reason was narrower than it looked: everything that
 makes the account — the common name, the logon name, the display name, the UPN — was already being
@@ -820,9 +887,12 @@ drag will not cross lines, so there is no way to select the whole pane by hand.
 ## Copy user
 
 **Action ▸ Copy User…** (or **Copy user…** on the row right-click) creates a new user from an existing
-one. Naming autofills from the chosen naming-convention template; address, office, title, department,
-manager and group memberships are copied from the source, with the groups editable on the right. It
-offers the same delta sync and Temporary Access Pass steps as the New User wizard.
+one. Naming autofills from the chosen naming-convention template, including its **proxy addresses**
+*(2.3.10.; Copy User used to write none)*. Title, department, company, office, address, country, manager
+and group memberships are copied from the source, with the groups editable on the right. **Telephone and
+description start empty**: like the employee ID, they belong to the person. The details are the same
+fields as New User's, with **Add attribute…** for anything else. It offers the same delta sync and
+Temporary Access Pass steps as the New User wizard.
 
 **Employee ID is deliberately not copied.** It identifies a person, so carrying it over would give two
 people the same one. The field is on the copy form, blank, ready for the new user's own value.
@@ -842,11 +912,12 @@ defaults, on-prem and cloud groups), then build the batch list two ways:
   with the same fields you'd use to create one — per-user OU, manager, proxies, on-prem + cloud
   groups, and a per-user Temporary Access Pass. Clicking **Add to batch** validates and adds them to
   the list rather than creating the account immediately (the password and Entra-sync sections are
-  hidden — the batch handles both). An **Employee ID** typed here is carried into the row, and
-  reopening a row to edit it preserves that plus any other attribute its CSV import set (for example
-  Job title and Department), even though this form has no box for those.
+  hidden — the batch handles both). Everything typed here goes into the row, details included
+  *(2.3.10.; a job title or department typed here used to be dropped)*. Reopening a row shows its
+  values in the form: its CSV columns in the matching detail fields over the template's, and any other
+  attribute as an **Other attributes** row, so saving it back keeps exactly what you see.
 - **Import CSV…** adds rows in bulk (columns below). **Download CSV template** writes a starter file
-  with the right headers.
+  with the right headers, now including Company, Office, Telephone number and Description.
 
 The list is read-only; **double-click a row or click Edit** to reopen it in the New User form, **✕**
 to remove one, or **Clear all** to empty the batch. Cloud (Entra) groups and a Temporary Access Pass

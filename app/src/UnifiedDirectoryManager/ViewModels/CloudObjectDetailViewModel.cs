@@ -82,15 +82,28 @@ public partial class CloudObjectDetailViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanRename))]
     private bool _isGroup;
     [ObservableProperty] private bool _isDevice;
-    [ObservableProperty] private bool _isMailbox;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRename))]
+    private bool _isMailbox;
+
+    /// <summary>
+    /// A user synced from AD. Only those are renamed from here, in AD: this tenant masters every synced name
+    /// on-prem, and cloud-only users are out of the rename feature's scope.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRename))]
+    private bool _isSyncedUser;
 
     /// <summary>True for a distribution list or mail-enabled security group — a group Exchange owns, not Entra.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRename))]
     private bool _isExchangeGroup;
 
-    /// <summary>Every kind of group can be renamed; the dialog works out which service owns it.</summary>
-    public bool CanRename => AllowRename && (IsGroup || IsExchangeGroup);
+    /// <summary>
+    /// Every kind of group, a synced user, and a mailbox (whose user the dialog follows to AD, or explains why it
+    /// cannot) can be renamed; the dialog works out which service owns it.
+    /// </summary>
+    public bool CanRename => AllowRename && (IsGroup || IsExchangeGroup || IsSyncedUser || IsMailbox);
 
     /// <summary>
     /// False where this pane sits inside an on-prem object's Cloud tab. The group shown there is the synced copy
@@ -108,14 +121,24 @@ public partial class CloudObjectDetailViewModel : ObservableObject
     public event Action<string>? Renamed;
 
     /// <summary>
-    /// Rename… for the group shown here. Whichever list it came from, the dialog routes it: a synced group is
-    /// renamed in Active Directory, a distribution list through Exchange, the rest through Graph.
+    /// Rename… for the group or user shown here. Whichever list it came from, the dialog routes it: a synced group
+    /// or user is renamed in Active Directory, a distribution list through Exchange, the rest through Graph.
     /// </summary>
     [RelayCommand]
     private void Rename()
     {
         var row = _currentTarget;
-        if (row is null || row.Kind != CloudObjectKind.Group) return;
+        if (row is null) return;
+        if (row.Kind is CloudObjectKind.User or CloudObjectKind.Mailbox)
+        {
+            // Graph finds a user by object ID or UPN; a mailbox row carries the UPN.
+            var who = row.Kind == CloudObjectKind.User ? row.Id : row.Get("userPrincipalName");
+            if (string.IsNullOrWhiteSpace(who)) return;
+            if (_dialogs.ShowRenameUser(new UserRenameSource(UserRenameOrigin.CloudUser, who, row.DisplayName)) is not null)
+                Renamed?.Invoke(row.Id);
+            return;
+        }
+        if (row.Kind != CloudObjectKind.Group) return;
         GroupRenameSource source;
         if (row.Source == CloudObjectSource.Exchange)
         {
@@ -203,6 +226,7 @@ public partial class CloudObjectDetailViewModel : ObservableObject
         IsGroup = row.Kind == CloudObjectKind.Group && !fromExchange;
         IsDevice = row.Kind == CloudObjectKind.Device;
         IsMailbox = row.Kind == CloudObjectKind.Mailbox;
+        IsSyncedUser = IsUser && string.Equals(row.Get("onPremisesSyncEnabled"), "Synced", StringComparison.OrdinalIgnoreCase);
         IsExchangeGroup = row.Kind == CloudObjectKind.Group && fromExchange;
         // The header said "Entra ID {kind}" unconditionally, which is wrong for anything Exchange describes.
         SourceLabel = fromExchange ? "Exchange Online" : "Entra ID";
@@ -230,7 +254,7 @@ public partial class CloudObjectDetailViewModel : ObservableObject
     private void Clear()
     {
         Title = KindLabel = Status = string.Empty;
-        IsUser = IsGroup = IsDevice = IsMailbox = IsExchangeGroup = false;
+        IsUser = IsGroup = IsDevice = IsMailbox = IsExchangeGroup = IsSyncedUser = false;
         HasUsage = false;
         _mailboxExchangeGuid = null;
         _exchangeGroupGuid = null;

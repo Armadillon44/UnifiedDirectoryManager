@@ -27,7 +27,11 @@ public partial class TemplateEditorViewModel : ObservableObject
     private string? _originalName;
 
     public ObservableCollection<UserTemplate> Templates { get; } = new();
-    public ObservableCollection<TemplateAttributeRow> AttributeRows { get; } = new();
+    /// <summary>
+    /// The defaults a new user gets: the same detail fields as New User and Copy User (one shared control), with
+    /// "Other attributes" rows for anything else. Tokens are allowed in every value.
+    /// </summary>
+    public UserDetailsViewModel Details { get; } = new();
 
     /// <summary>
     /// Everything New User can open on: “no template” first, then every saved template.
@@ -60,17 +64,15 @@ public partial class TemplateEditorViewModel : ObservableObject
     [ObservableProperty] private string _managerDisplay = "(none)";
     private string? _managerDn; // template default manager DN (null = none)
 
-    // Country picker: choosing a friendly name stores co / c / countryCode in the template.
-    public IReadOnlyList<CountryInfo> Countries => Services.Countries.All;
-    [ObservableProperty] private CountryInfo? _selectedCountry;
-
-    // Email / UPN / proxy addresses have dedicated fields (token-supported).
+    // The naming patterns, email, UPN and proxy addresses have dedicated fields (token-supported).
+    [ObservableProperty] private string _samPattern = string.Empty;
+    [ObservableProperty] private string _displayPattern = string.Empty;
     [ObservableProperty] private string _email = string.Empty;
     [ObservableProperty] private string _upn = string.Empty;
     [ObservableProperty] private string _proxyAddressesText = string.Empty;
 
-    // Attributes handled by dedicated fields, excluded from the generic attribute-row list.
-    private static readonly string[] HandledLdap = { "co", "c", "countryCode", "mail", "userPrincipalName", "proxyAddresses", "manager" };
+    // Attributes with dedicated fields of the editor's own, so never shown (or saved) as "Other attributes" rows.
+    private static readonly string[] PatternLdap = { "sAMAccountName", "displayName", "mail", "userPrincipalName", "proxyAddresses", "manager" };
 
     public string TemplatesDirectory => _store.TemplatesDirectory;
 
@@ -139,11 +141,17 @@ public partial class TemplateEditorViewModel : ObservableObject
     /// </summary>
     private IReadOnlyDictionary<string, string> _loadedGroupGuids = new Dictionary<string, string>();
 
+    /// <summary>The loaded default manager and its GUID, carried across a save for the same reason.</summary>
+    private string? _loadedManagerDn;
+    private string? _loadedManagerGuid;
+
     /// <summary>Populates the editor fields from a template (call inside the <see cref="_loadingForm"/> guard).</summary>
     private void LoadFields(UserTemplate value)
     {
         _originalName = value.Name;
         _loadedGroupGuids = new Dictionary<string, string>(value.GroupGuids, StringComparer.OrdinalIgnoreCase);
+        _loadedManagerDn = value.AttributeDefaults.TryGetValue("manager", out var loadedMgr) ? loadedMgr : null;
+        _loadedManagerGuid = value.ManagerGuid;
         Name = value.Name;
         Description = value.Description;
         TargetOu = value.TargetOu;
@@ -153,20 +161,16 @@ public partial class TemplateEditorViewModel : ObservableObject
         _managerDn = value.AttributeDefaults.TryGetValue("manager", out var mgr) && !string.IsNullOrWhiteSpace(mgr) ? mgr : null;
         ManagerDisplay = _managerDn is null ? "(none)" : NameResolver.RdnFallback(_managerDn);
 
-        AttributeRows.Clear();
-        foreach (var kv in value.AttributeDefaults)
-            if (!HandledLdap.Contains(kv.Key, StringComparer.OrdinalIgnoreCase)) // handled by dedicated fields
-                AttributeRows.Add(new TemplateAttributeRow { LdapName = kv.Key, Value = kv.Value });
+        // The details and any other default go to the shared fields; the patterns have their own.
+        Details.Load(value.AttributeDefaults, extrasAsRows: true, notRows: PatternLdap);
 
         // Dedicated fields.
+        SamPattern = value.AttributeDefaults.TryGetValue("sAMAccountName", out var samPattern) ? samPattern : string.Empty;
+        DisplayPattern = value.AttributeDefaults.TryGetValue("displayName", out var displayPattern) ? displayPattern : string.Empty;
         Email = value.AttributeDefaults.TryGetValue("mail", out var mail) ? mail : string.Empty;
         Upn = value.AttributeDefaults.TryGetValue("userPrincipalName", out var upn) ? upn : string.Empty;
         ProxyAddressesText = string.Join(Environment.NewLine, value.ProxyAddressPatterns);
 
-        // Restore the country picker from c / co.
-        SelectedCountry = (value.AttributeDefaults.TryGetValue("c", out var c) ? Services.Countries.ByAlpha2(c) : null)
-            ?? (value.AttributeDefaults.TryGetValue("co", out var co) ? Services.Countries.ByName(co) : null)
-            ?? Services.Countries.NotSet;
 
         // Combine the template's three typed group lists into the one editable bucket.
         Groups.Clear();
@@ -191,14 +195,14 @@ public partial class TemplateEditorViewModel : ObservableObject
         UpnSuffix = string.Empty;
         EnabledByDefault = true;
         MustChangePassword = false;
-        AttributeRows.Clear();
-        AttributeRows.Add(new TemplateAttributeRow { LdapName = "sAMAccountName", Value = "{first}.{last}" });
-        AttributeRows.Add(new TemplateAttributeRow { LdapName = "displayName", Value = "{first} {last}" });
+        Details.Clear();
+        SamPattern = "{first}.{last}";
+        DisplayPattern = "{first} {last}";
         Groups.Clear();
         _loadedGroupGuids = new Dictionary<string, string>(); // nothing carries over from the previous template
+        _loadedManagerDn = _loadedManagerGuid = null;
         _managerDn = null;
         ManagerDisplay = "(none)";
-        SelectedCountry = Services.Countries.NotSet;
         Email = "{sam}@lacrossefootwear.com";
         Upn = "{sam}@{upnSuffix}";
         ProxyAddressesText = "SMTP:{sam}@lacrossefootwear.com" + Environment.NewLine + "smtp:{sam}@danner.com";
@@ -225,8 +229,6 @@ public partial class TemplateEditorViewModel : ObservableObject
         if (dn is not null) TargetOu = dn;
     }
 
-    [RelayCommand] private void AddAttribute() => AttributeRows.Add(new TemplateAttributeRow());
-    [RelayCommand] private void RemoveAttribute(TemplateAttributeRow? row) { if (row is not null) AttributeRows.Remove(row); }
 
     [RelayCommand]
     private void PickGroups()
@@ -352,9 +354,13 @@ public partial class TemplateEditorViewModel : ObservableObject
         };
         // Groups added in this session have no GUID yet; the sweep after the editor closes fills them in.
         template.GroupGuids = GroupLinks.Carry(_loadedGroupGuids, template.GroupDns);
-        foreach (var row in AttributeRows)
-            if (!string.IsNullOrWhiteSpace(row.LdapName) && !HandledLdap.Contains(row.LdapName.Trim(), StringComparer.OrdinalIgnoreCase))
-                template.AttributeDefaults[row.LdapName.Trim()] = row.Value;
+        // The details (country as its three attributes) and the "Other attributes" rows.
+        foreach (var (ldap, value) in Details.ToAttributes())
+            if (!PatternLdap.Contains(ldap, StringComparer.OrdinalIgnoreCase)) template.AttributeDefaults[ldap] = value;
+
+        // Naming patterns (token-supported).
+        if (!string.IsNullOrWhiteSpace(SamPattern)) template.AttributeDefaults["sAMAccountName"] = SamPattern.Trim();
+        if (!string.IsNullOrWhiteSpace(DisplayPattern)) template.AttributeDefaults["displayName"] = DisplayPattern.Trim();
 
         // Email / UPN (token-supported).
         if (!string.IsNullOrWhiteSpace(Email)) template.AttributeDefaults["mail"] = Email.Trim();
@@ -362,19 +368,16 @@ public partial class TemplateEditorViewModel : ObservableObject
 
         // Manager (DN) — a fixed default applied to every user created from this template.
         if (!string.IsNullOrWhiteSpace(_managerDn)) template.AttributeDefaults["manager"] = _managerDn;
+        // The GUID belongs to the manager it was learnt for. A newly picked manager gets one from the sweep that
+        // runs when the editor closes.
+        template.ManagerGuid = !string.IsNullOrWhiteSpace(_managerDn)
+                               && string.Equals(_managerDn, _loadedManagerDn, StringComparison.OrdinalIgnoreCase)
+            ? _loadedManagerGuid : null;
 
         // Proxy addresses (token-supported, one per line).
         template.ProxyAddressPatterns = ProxyAddressesText
             .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
-
-        // Country: store the three AD attributes together so created users get all of them.
-        if (SelectedCountry is { } country && !string.IsNullOrEmpty(country.Alpha2))
-        {
-            template.AttributeDefaults["co"] = country.Name;
-            template.AttributeDefaults["c"] = country.Alpha2;
-            template.AttributeDefaults["countryCode"] = country.Numeric.ToString();
-        }
         return template;
     }
 

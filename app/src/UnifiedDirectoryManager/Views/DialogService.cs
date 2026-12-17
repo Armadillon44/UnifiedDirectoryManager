@@ -25,14 +25,14 @@ public sealed class DialogService : IDialogService
     private readonly ScenarioRunner _scenarioRunner;
     private readonly BulkUserCreator _bulkCreator;
     private readonly BulkUserCsvImporter _csvImporter;
-    private readonly GroupReferenceMaintenance _groupLinks;
+    private readonly ReferenceMaintenance _groupLinks;
 
     public DialogService(IDirectoryService directory, ITemplateStore templates, IScenarioStore scenarios,
         ISavedSearchStore savedSearches, ISettingsStore settingsStore, AppSettings settings, IGraphService graph,
         IExchangeService exchange, IDomainLocator locator, ICredentialStore credentials, ScenarioRunner scenarioRunner,
-        GroupReferenceMaintenance? groupLinks = null)
+        ReferenceMaintenance? groupLinks = null)
     {
-        _groupLinks = groupLinks ?? new GroupReferenceMaintenance(directory, templates, scenarios);
+        _groupLinks = groupLinks ?? new ReferenceMaintenance(directory, templates, scenarios);
         _directory = directory;
         _templates = templates;
         _scenarios = scenarios;
@@ -231,7 +231,7 @@ public sealed class DialogService : IDialogService
             Owner = Owner,
             Title = existing is null ? "Add User to Batch" : "Edit Batch User",
         };
-        win.BatchCaptured += () => onCaptured(MapRowFromNewUser(vm, existing));
+        win.BatchCaptured += () => onCaptured(MapRowFromNewUser(vm));
         win.Show(); // non-modal
     }
 
@@ -245,6 +245,11 @@ public sealed class DialogService : IDialogService
         vm.Enabled = r.Enabled;
         vm.Email = r.Email; vm.Upn = r.Upn; vm.ProxyAddressesText = r.ProxyAddressesText;
         vm.EmployeeId = r.AttributeOverrides.TryGetValue("employeeID", out var empId) ? empId : string.Empty;
+        // The row's details over what its template filled in, and every other override as a row the operator can
+        // see and change: the form then shows the row's whole set, and saving it back keeps exactly that.
+        vm.Details.Overlay(r.AttributeOverrides, notRows: new[] { "employeeID", "displayName" });
+        if (r.AttributeOverrides.TryGetValue("displayName", out var shownName) && !string.IsNullOrWhiteSpace(shownName))
+            vm.DisplayName = shownName;
         vm.SetManager(r.ManagerDn, r.ManagerDisplay);
         vm.IssueTap = r.IssueTap; vm.TapLifetimeMinutes = r.TapLifetimeMinutes; vm.TapOneTimeUse = r.TapOneTimeUse;
         vm.OnPremGroups.Clear();
@@ -258,11 +263,11 @@ public sealed class DialogService : IDialogService
     /// <summary>
     /// Reads the configured values back out of the capture window into a batch row.
     ///
-    /// <paramref name="existing"/> is the row being edited, when one is. Its attribute overrides are carried
-    /// forward because the capture form does not own most of them: a CSV import can set any catalog
-    /// attribute, and reopening a row to change a name must not throw away its Job title and Department.
+    /// The form shows every override a row was opened with (its details, and the rest as "Other attributes"
+    /// rows), so what the form holds is the row's whole set. Reading the details back was missing before: a job
+    /// title or department typed in Add user… was silently dropped from the batch.
     /// </summary>
-    private static BulkCreateRowViewModel MapRowFromNewUser(NewUserViewModel vm, BulkCreateRowViewModel? existing = null)
+    private static BulkCreateRowViewModel MapRowFromNewUser(NewUserViewModel vm)
     {
         var row = new BulkCreateRowViewModel
         {
@@ -274,14 +279,11 @@ public sealed class DialogService : IDialogService
             ManagerDn = vm.ManagerDn, ManagerDisplay = vm.ManagerDisplay,
             IssueTap = vm.IssueTap, TapLifetimeMinutes = vm.TapLifetimeMinutes, TapOneTimeUse = vm.TapOneTimeUse,
         };
-        // Anything the form has no field for survives the round trip.
-        if (existing is not null)
-            foreach (var (ldap, value) in existing.AttributeOverrides) row.AttributeOverrides[ldap] = value;
-
-        // Employee ID is the one override the form DOES own, so what the box says is authoritative --
-        // including when it has been cleared.
+        foreach (var (ldap, value) in vm.Details.ToAttributes()) row.AttributeOverrides[ldap] = value;
+        if (!string.IsNullOrWhiteSpace(vm.DisplayName)) row.AttributeOverrides["displayName"] = vm.DisplayName.Trim();
         if (!string.IsNullOrWhiteSpace(vm.EmployeeId)) row.AttributeOverrides["employeeID"] = vm.EmployeeId.Trim();
-        else row.AttributeOverrides.Remove("employeeID");
+        // The details are the form's: the template's defaults for them are not applied on top at create time.
+        foreach (var ldap in UserDetailsViewModel.OwnedLdap) row.FormOwnedAttributes.Add(ldap);
 
         foreach (var g in vm.OnPremGroups.Where(g => g.Include))
             row.OnPremGroups.Add(new TemplateCopyGroupRow { Name = g.Name, Id = g.Id, Channel = GroupChannel.OnPremAd });
@@ -411,6 +413,21 @@ public sealed class DialogService : IDialogService
         return vm.Outcome;
     }
 
+    public UserRenameOutcome? ShowRenameUser(UserRenameSource source)
+    {
+        var service = new UserRenameService(_directory, _graph, _exchange, _groupLinks);
+        IReadOnlyList<UserTemplate> templates;
+        try { templates = _templates.LoadAll(); }
+        catch (Exception ex)
+        {
+            AppLog.Instance.Warn("Could not load templates for the Rename User naming picker: " + ex.Message);
+            templates = Array.Empty<UserTemplate>();
+        }
+        var vm = new RenameUserViewModel(service, this, source, templates, _settings.DefaultTemplateName, SyncNowAction());
+        new RenameUserWindow { DataContext = vm, Owner = Owner }.ShowDialog(); // the window loads the user itself
+        return vm.Outcome;
+    }
+
     /// <summary>
     /// The Rename dialog's "Sync now": an Entra Connect delta sync on the configured server, with its saved sync
     /// account if there is one. Null when no server is configured, so the button is not offered at all.
@@ -423,7 +440,7 @@ public sealed class DialogService : IDialogService
         {
             var result = await _entraSync.RunDeltaSyncAsync(server, null, null, allowSavedFallback: true, cancellationToken: ct);
             return result.Success
-                ? $"A delta sync was started on {server}. Entra ID usually shows the new name within a few minutes."
+                ? $"A delta sync was started on {server}. Entra ID usually shows the new names within a few minutes."
                 : "The sync did not start: " + result.Output;
         };
     }
@@ -456,24 +473,11 @@ public sealed class DialogService : IDialogService
         // one by one, and a log line nobody reads is how a half-saved account would go unnoticed.
         var vm = new EditPaneViewModel(_directory, this, msg => Alert("Error", msg), _graph, _exchange);
         vm.ObjectChanged += () => onChanged();
-        vm.GroupDnChanged += (oldDn, newDn) => _ = RetargetGroupReferencesAsync(oldDn, newDn);
+        // A move from this window points stored references at the new DN, as the main window's pane does.
+        vm.DnChanged += (oldDn, newDn, isGroup) => _ = _groupLinks.RetargetMovedAsync(oldDn, newDn, isGroup);
         var window = new ObjectEditorWindow { DataContext = vm, Title = title, Owner = Owner };
         window.Show(); // non-modal so several editors can be open at once
         _ = vm.LoadAsync(distinguishedName, type);
-    }
-
-    /// <summary>
-    /// After a pop-out editor moves a group: points templates and scenarios at its new DN. Never throws; the move
-    /// itself already succeeded. The main window's pane does the same through MainViewModel.
-    /// </summary>
-    private async Task RetargetGroupReferencesAsync(string oldDn, string newDn)
-    {
-        try
-        {
-            var guid = await _directory.GetObjectGuidAsync(newDn);
-            if (guid is not null) await _groupLinks.RetargetGroupAsync(guid, oldDn, newDn);
-        }
-        catch (Exception ex) { AppLog.Instance.Warn($"Could not update templates and scenarios for {newDn}: {ex.Message}"); }
     }
 
     public bool ConfirmWithPhrase(string title, string heading, IEnumerable<string> lines, string requiredPhrase)

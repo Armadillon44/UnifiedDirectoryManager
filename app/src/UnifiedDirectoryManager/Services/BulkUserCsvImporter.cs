@@ -50,15 +50,19 @@ public sealed class BulkUserCsvImporter
         var headers = new[]
         {
             "First name", "Last name", "Logon name (sAMAccountName)", "User logon name (UPN)",
-            "Email", "Manager", "Department", "Job title", "Cloud groups", "Issue TAP",
+            "Email", "Manager", "Department", "Job title", "Company", "Office", "Telephone number", "Description",
+            "Cloud groups", "Issue TAP",
         };
+        // The detail columns are the fields every user form has; any other attribute's name works as a column too.
         var rows = new[]
         {
             new[] { "Ada", "Lovelace", "ada.lovelace", "ada.lovelace@contoso.com",
                     "ada.lovelace@contoso.com", "grace.hopper", "Engineering", "Software Engineer",
+                    "Contoso", "Building 1", "+1 555 0100", "Engineering, platform team",
                     "All Staff; Engineering Team", "yes" },
             new[] { "Alan", "Turing", "alan.turing", "alan.turing@contoso.com",
                     "alan.turing@contoso.com", "CN=Grace Hopper,OU=Users,DC=contoso,DC=com", "Research", "Researcher",
+                    "Contoso", "Building 2", "", "",
                     "All Staff", "no" },
         };
         var sb = new System.Text.StringBuilder();

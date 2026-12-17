@@ -800,6 +800,55 @@ public sealed class GraphService : IGraphService
         return (resp?.Value ?? new List<Group>()).Select(g => g.Id ?? string.Empty).Where(id => id.Length > 0).ToList();
     }
 
+    private static readonly string[] UserNamingSelect =
+    {
+        "id", "displayName", "userPrincipalName", "mail", "proxyAddresses", "onPremisesSyncEnabled",
+        "onPremisesSecurityIdentifier",
+    };
+
+    private static CloudUserNaming ToUserNaming(User u) => new(
+        u.Id ?? string.Empty, u.DisplayName ?? string.Empty, u.UserPrincipalName, u.Mail,
+        (IReadOnlyList<string>?)u.ProxyAddresses ?? Array.Empty<string>(),
+        u.OnPremisesSyncEnabled == true, u.OnPremisesSecurityIdentifier);
+
+    public async Task<CloudUserNaming?> GetUserNamingAsync(string idOrUpn, CancellationToken cancellationToken = default)
+    {
+        if (_graph is null) throw new InvalidOperationException("Sign in to Entra ID first.");
+        if (string.IsNullOrWhiteSpace(idOrUpn)) return null;
+        try
+        {
+            var u = await _graph.Users[idOrUpn.Trim()].GetAsync(rc => rc.QueryParameters.Select = UserNamingSelect, cancellationToken);
+            return u is null ? null : ToUserNaming(u);
+        }
+        catch (ODataError ex) when (ex.ResponseStatusCode == 404) { return null; }
+    }
+
+    public async Task<CloudUserNaming?> GetUserNamingByOnPremSidAsync(string onPremSid, CancellationToken cancellationToken = default)
+    {
+        if (_graph is null) throw new InvalidOperationException("Sign in to Entra ID first.");
+        if (string.IsNullOrWhiteSpace(onPremSid)) return null;
+        var resp = await _graph.Users.GetAsync(rc =>
+        {
+            rc.QueryParameters.Select = UserNamingSelect;
+            rc.QueryParameters.Filter = $"onPremisesSecurityIdentifier eq '{EscapeFilter(onPremSid.Trim())}'";
+            rc.QueryParameters.Top = 1;
+        }, cancellationToken);
+        var u = resp?.Value?.FirstOrDefault();
+        return u is null ? null : ToUserNaming(u);
+    }
+
+    public async Task<IReadOnlyList<string>> GetVerifiedDomainsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_graph is null) throw new InvalidOperationException("Sign in to Entra ID first.");
+        var resp = await _graph.Organization.GetAsync(rc => rc.QueryParameters.Select = new[] { "verifiedDomains" }, cancellationToken);
+        return (resp?.Value ?? new List<Organization>())
+            .SelectMany(o => o.VerifiedDomains ?? new List<VerifiedDomain>())
+            .Select(d => d.Name ?? string.Empty)
+            .Where(n => n.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     public async Task AssignLicenseToUserAsync(string userId, Guid skuId, CancellationToken cancellationToken = default)
     {
         if (_graph is null) throw new InvalidOperationException("Sign in to Entra ID first.");

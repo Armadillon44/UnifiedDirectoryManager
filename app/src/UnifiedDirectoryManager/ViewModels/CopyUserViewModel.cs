@@ -40,6 +40,12 @@ public partial class CopyUserViewModel : ObservableObject
     [ObservableProperty] private string _upn = string.Empty;
     [ObservableProperty] private string _email = string.Empty;
 
+    /// <summary>
+    /// Proxy addresses, one per line: what the naming template's proxy patterns make of the new name, until edited.
+    /// Copy User used to send none, so a copied user got none of the aliases a new one from the same template gets.
+    /// </summary>
+    [ObservableProperty] private string _proxyAddressesText = string.Empty;
+
     // Naming-convention patterns from the chosen template (fall back to sensible defaults). The operator
     // picks which template's naming convention to apply via SelectedNamingChoice (the operator's
     // default template, or "Standard User" when none is set).
@@ -47,9 +53,10 @@ public partial class CopyUserViewModel : ObservableObject
     private string _displayPattern = "{first} {last}";
     private string _upnPattern = "{sam}@{upnSuffix}";
     private string _mailPattern = "{sam}@{upnSuffix}";
+    private List<string> _proxyPatterns = new();
     private string _upnSuffix = string.Empty;
     private string _sourceUpnDomain = string.Empty; // source user's UPN domain — fallback suffix when a template has none
-    private string _lastSam = string.Empty, _lastUpn = string.Empty, _lastEmail = string.Empty, _lastDisplay = string.Empty;
+    private string _lastSam = string.Empty, _lastUpn = string.Empty, _lastEmail = string.Empty, _lastDisplay = string.Empty, _lastProxy = string.Empty;
 
     /// <summary>
     /// The naming conventions on offer, “no template” first. Choices rather than templates so that the
@@ -62,17 +69,18 @@ public partial class CopyUserViewModel : ObservableObject
     public UserTemplate? SelectedNamingTemplate => SelectedNamingChoice?.Template;
     [ObservableProperty] private TemplateChoice? _selectedNamingChoice;
 
-    // Copied, editable detail fields (prefilled from the source user).
-    [ObservableProperty] private string _street = string.Empty;
-    [ObservableProperty] private string _city = string.Empty;
-    [ObservableProperty] private string _state = string.Empty;
-    [ObservableProperty] private string _postalCode = string.Empty;
-    [ObservableProperty] private string _office = string.Empty;
-    [ObservableProperty] private string _title = string.Empty;
-    [ObservableProperty] private string _department = string.Empty;
-    // Country/region: the friendly pick sets co (name) + c (two-letter) + countryCode (numeric) together.
-    public IReadOnlyList<CountryInfo> Countries => Services.Countries.All;
-    [ObservableProperty] private CountryInfo? _selectedCountry;
+    /// <summary>
+    /// The same detail fields every user-creating form has (<see cref="UserDetailsViewModel"/>). Prefilled from the
+    /// source user with what a colleague in the same role shares (title, department, company, office, address,
+    /// country), as ADUC's Copy does; telephone and description belong to the person, so they start empty.
+    /// </summary>
+    public UserDetailsViewModel Details { get; } = new();
+
+    /// <summary>What Copy User carries over from the source user into <see cref="Details"/>.</summary>
+    public static readonly IReadOnlyList<string> CopiedDetails = new[]
+    {
+        "title", "department", "company", "physicalDeliveryOfficeName", "streetAddress", "l", "st", "postalCode", "co", "c",
+    };
 
     [ObservableProperty] private string _targetOu = string.Empty;
     [ObservableProperty] private string _password = string.Empty;
@@ -178,18 +186,9 @@ public partial class CopyUserViewModel : ObservableObject
                 ManagerDisplay = mgr.DisplayValues.Count > 0 ? mgr.DisplayValues[0] : NameResolver.RdnFallback(_managerDn);
             }
 
-            // Copy ONLY the whitelisted detail attributes (address / office / title / department) into editable
-            // fields. Country/region is a single friendly pick that drives co + c + countryCode on create.
-            Street = Raw(map, "streetAddress");
-            City = Raw(map, "l");
-            State = Raw(map, "st");
-            PostalCode = Raw(map, "postalCode");
-            Office = Raw(map, "physicalDeliveryOfficeName");
-            Title = Raw(map, "title");
-            Department = Raw(map, "department");
-            SelectedCountry = Services.Countries.ByAlpha2(Raw(map, "c"))
-                ?? Services.Countries.ByName(Raw(map, "co"))
-                ?? Services.Countries.NotSet;
+            // Copy ONLY what a colleague in the same role shares into the editable details. Country/region is a
+            // single friendly pick that drives co + c + countryCode on create.
+            Details.Load(CopiedDetails.ToDictionary(k => k, k => Raw(map, k), StringComparer.OrdinalIgnoreCase), extrasAsRows: false);
 
             // On-prem group memberships (checkable; copied to the new user).
             if (map.TryGetValue("memberOf", out var memberOf))
@@ -232,7 +231,7 @@ public partial class CopyUserViewModel : ObservableObject
                 }
             }
 
-            Status = "Enter the new user's name. Address, office, title, department, manager and group memberships were copied from the source and can be edited.";
+            Status = "Enter the new user's name. Title, department, company, office, address, manager and group memberships were copied from the source and can be edited.";
             if (cloudUnread) Status = "⚠ The source user's cloud groups could not be read, so any they belong to are MISSING from this list. " + Status;
         }
         catch (Exception ex) { Status = "Could not load the source user: " + DirectoryService.Friendly(ex); }
@@ -261,26 +260,21 @@ public partial class CopyUserViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(Email)) result["mail"] = Email.Trim();
         if (!string.IsNullOrWhiteSpace(_managerDn)) result["manager"] = _managerDn;
 
-        // Copied detail fields (editable).
-        if (!string.IsNullOrWhiteSpace(Street)) result["streetAddress"] = Street.Trim();
-        if (!string.IsNullOrWhiteSpace(City)) result["l"] = City.Trim();
-        if (!string.IsNullOrWhiteSpace(State)) result["st"] = State.Trim();
-        if (!string.IsNullOrWhiteSpace(PostalCode)) result["postalCode"] = PostalCode.Trim();
-        if (!string.IsNullOrWhiteSpace(Office)) result["physicalDeliveryOfficeName"] = Office.Trim();
-        if (!string.IsNullOrWhiteSpace(Title)) result["title"] = Title.Trim();
-        if (!string.IsNullOrWhiteSpace(Department)) result["department"] = Department.Trim();
-
-        // Country/region: one friendly pick → co (name) + c (two-letter) + countryCode (numeric).
-        if (SelectedCountry is { } c && !string.IsNullOrEmpty(c.Alpha2))
-        {
-            result["co"] = c.Name;
-            result["c"] = c.Alpha2;
-            result["countryCode"] = c.Numeric.ToString();
-        }
+        // The details (copied, then edited) and any other attribute added as a row. The identity above is not
+        // theirs to change: a row for one of those names is ignored.
+        foreach (var (ldap, value) in Details.ToAttributes())
+            if (!IdentityLdap.Contains(ldap)) result[ldap] = value;
 
         return result.Where(kv => !string.IsNullOrWhiteSpace(kv.Value))
                      .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>The names this form derives itself; an "Other attributes" row cannot override them.</summary>
+    private static readonly HashSet<string> IdentityLdap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "givenName", "sn", "middleName", "initials", "employeeID", "displayName", "sAMAccountName", "cn", "name",
+        "userPrincipalName", "mail", "manager", "proxyAddresses",
+    };
 
     private static string Raw(IReadOnlyDictionary<string, AdAttribute> map, string ldap) =>
         map.TryGetValue(ldap, out var a) && a.RawValues.Count > 0 ? a.RawValues[0] : string.Empty;
@@ -299,6 +293,8 @@ public partial class CopyUserViewModel : ObservableObject
         if (force || DisplayName == _lastDisplay) { DisplayName = display; _lastDisplay = display; }
         if (force || Upn == _lastUpn) { Upn = upn; _lastUpn = upn; }
         if (force || Email == _lastEmail) { Email = email; _lastEmail = email; }
+        var proxy = string.Join(Environment.NewLine, _proxyPatterns.Select(p => Resolve(p, sam)).Where(p => !string.IsNullOrWhiteSpace(p)));
+        if (force || ProxyAddressesText == _lastProxy) { ProxyAddressesText = proxy; _lastProxy = proxy; }
     }
 
     /// <summary>Loads the naming patterns (sAM / display / UPN / email + UPN suffix) from the chosen template,
@@ -309,6 +305,7 @@ public partial class CopyUserViewModel : ObservableObject
         _displayPattern = "{first} {last}";
         _upnPattern = "{sam}@{upnSuffix}";
         _mailPattern = "{sam}@{upnSuffix}";
+        _proxyPatterns = template?.ProxyAddressPatterns.ToList() ?? new List<string>();
         if (template is null) { _upnSuffix = _sourceUpnDomain; return; }
 
         _upnSuffix = !string.IsNullOrWhiteSpace(template.UpnSuffix) ? template.UpnSuffix : _sourceUpnDomain;
@@ -395,6 +392,8 @@ public partial class CopyUserViewModel : ObservableObject
 
         var lines = new List<string> { $"Create user in: {TargetOu}" };
         lines.AddRange(attributes.OrderBy(kv => kv.Key).Select(kv => $"{AttributeCatalog.Friendly(kv.Key)}: {kv.Value}"));
+        var proxies = UserAttributeBuilder.ResolveProxies(ProxyAddressesText);
+        if (proxies.Count > 0) lines.Add("Proxy addresses: " + string.Join(", ", proxies));
         if (groupDns.Count > 0) lines.Add($"Add to {groupDns.Count} on-prem group(s)");
         if (cloudGroups.Count > 0) lines.Add($"Add to {cloudGroups.Count} cloud group(s) after an Entra Connect sync");
         else if (doSync) lines.Add($"Run an Entra Connect delta sync on {EntraConnectServer} after creating");
@@ -411,18 +410,20 @@ public partial class CopyUserViewModel : ObservableObject
             var pwRequested = !string.IsNullOrEmpty(Password);
             var result = await _directory.CreateUserAsync(
                 TargetOu, attributes, groupDns,
-                pwRequested ? Password : null, Enabled, MustChangePassword, null);
+                pwRequested ? Password : null, Enabled, MustChangePassword, proxies.Count > 0 ? proxies : null);
             Created = true;
             _createdDn = result.DistinguishedName;
             UserCreated?.Invoke();
             if (doSync) Step($"✓ Created {result.DistinguishedName}");
 
             // What the account was actually created with. Gated on doSync like every other step here,
-            // so this does not start producing a log in the cases that deliberately have none. Copy User
-            // sends no proxy addresses, unlike New User.
+            // so this does not start producing a log in the cases that deliberately have none.
             if (doSync)
+            {
                 foreach (var line in OperationLog.DescribeAttributes(attributes))
                     Step(line);
+                if (proxies.Count > 0) Step("Proxy addresses: " + string.Join(", ", proxies));
+            }
 
             if (pwRequested && !result.PasswordSet)
             {

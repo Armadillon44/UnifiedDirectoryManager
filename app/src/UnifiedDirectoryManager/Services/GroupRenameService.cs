@@ -23,10 +23,10 @@ public sealed class GroupRenameService
     private readonly IDirectoryService _directory;
     private readonly IGraphService _graph;
     private readonly IExchangeService _exchange;
-    private readonly GroupReferenceMaintenance? _references;
+    private readonly ReferenceMaintenance? _references;
 
     public GroupRenameService(IDirectoryService directory, IGraphService graph, IExchangeService exchange,
-        GroupReferenceMaintenance? references)
+        ReferenceMaintenance? references)
     {
         _directory = directory;
         _graph = graph;
@@ -160,11 +160,11 @@ public sealed class GroupRenameService
     /// Never writes. A check that cannot run (a service is unreachable) becomes a warning rather than a pass that
     /// looks like a result.
     /// </summary>
-    public async Task<GroupRenameCheck> CheckAsync(GroupRenameSubject s, GroupRenameRequest r, CancellationToken cancellationToken = default)
+    public async Task<RenameCheck> CheckAsync(GroupRenameSubject s, GroupRenameRequest r, CancellationToken cancellationToken = default)
     {
         var problems = new List<string>();
         var warnings = new List<string>();
-        var changes = new List<GroupRenameChange>();
+        var changes = new List<RenameChange>();
         var name = (r.Name ?? string.Empty).Trim();
         var display = (r.DisplayName ?? string.Empty).Trim();
         var address = NewAddress(s, r);
@@ -187,7 +187,7 @@ public sealed class GroupRenameService
         if (address is not null && s.IsMailEnabled)
             await CheckAddressAsync(s, address, problems, warnings, changes, cancellationToken);
 
-        return new GroupRenameCheck(problems, warnings, changes);
+        return new RenameCheck(problems, warnings, changes);
     }
 
     /// <summary>The new primary address asked for, or null when it is not changing (an unchanged or blank box).</summary>
@@ -199,7 +199,7 @@ public sealed class GroupRenameService
     }
 
     private async Task CheckOnPremAsync(GroupRenameSubject s, GroupRenameRequest r, string name, string display,
-        List<string> problems, List<string> warnings, List<GroupRenameChange> changes, CancellationToken ct)
+        List<string> problems, List<string> warnings, List<RenameChange> changes, CancellationToken ct)
     {
         if (GroupNaming.NameProblem(name, "group name", GroupNaming.MaxCommonName) is { } np) problems.Add(np);
         else if (!string.Equals(name, s.Name, StringComparison.Ordinal))
@@ -242,7 +242,7 @@ public sealed class GroupRenameService
     }
 
     private async Task CheckEntraAsync(GroupRenameSubject s, string display, List<string> problems,
-        List<string> warnings, List<GroupRenameChange> changes, CancellationToken ct)
+        List<string> warnings, List<RenameChange> changes, CancellationToken ct)
     {
         if (GroupNaming.NameProblem(display, "name", GroupNaming.MaxDisplayName) is { } np) { problems.Add(np); return; }
         if (string.Equals(display, s.DisplayName, StringComparison.Ordinal)) return;
@@ -262,7 +262,7 @@ public sealed class GroupRenameService
     }
 
     private async Task CheckExchangeAsync(GroupRenameSubject s, string name, string display, List<string> problems,
-        List<string> warnings, List<GroupRenameChange> changes, CancellationToken ct)
+        List<string> warnings, List<RenameChange> changes, CancellationToken ct)
     {
         if (GroupNaming.NameProblem(name, "name", GroupNaming.MaxExchangeName) is { } np) problems.Add(np);
         else if (!string.Equals(name, s.Name, StringComparison.Ordinal))
@@ -286,7 +286,7 @@ public sealed class GroupRenameService
     }
 
     private async Task CheckAddressAsync(GroupRenameSubject s, string address, List<string> problems,
-        List<string> warnings, List<GroupRenameChange> changes, CancellationToken ct)
+        List<string> warnings, List<RenameChange> changes, CancellationToken ct)
     {
         if (GroupNaming.AddressProblem(address) is { } ap) { problems.Add(ap); return; }
         changes.Add(new("Primary email address", s.PrimaryAddress ?? string.Empty, address));

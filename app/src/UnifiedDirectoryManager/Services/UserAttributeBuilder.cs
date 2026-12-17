@@ -33,6 +33,13 @@ public static class UserAttributeBuilder
         /// already follow.
         /// </summary>
         public IReadOnlyDictionary<string, string>? ExtraAttributes { get; init; }
+
+        /// <summary>
+        /// Attributes the form shows as fields of its own, prefilled from the template. The template's default for
+        /// them is NOT applied separately: the field is the whole story, so one the operator cleared stays empty
+        /// rather than the default coming back unseen. Null (a CSV row, say) applies every template default.
+        /// </summary>
+        public IReadOnlyCollection<string>? FormOwnedAttributes { get; init; }
         public string FirstName { get; init; } = string.Empty;
         public string MiddleName { get; init; } = string.Empty;
         public string LastName { get; init; } = string.Empty;
@@ -105,6 +112,14 @@ public static class UserAttributeBuilder
         return new Suggestions(email, upn, proxy);
     }
 
+    /// <summary>The display name the template's pattern, or "{first} {last}", makes of the entered names.</summary>
+    public static string SuggestDisplayName(Input i)
+    {
+        var pattern = i.Template is not null && i.Template.AttributeDefaults.TryGetValue("displayName", out var p) && !string.IsNullOrWhiteSpace(p)
+            ? p : "{first} {last}";
+        return Resolve(i, pattern, ComputeSam(i)).Trim();
+    }
+
     /// <summary>Resolves the template defaults + computed cn/sam/upn + explicit overrides into a concrete attribute set.</summary>
     public static Built Build(Input i)
     {
@@ -114,6 +129,7 @@ public static class UserAttributeBuilder
         foreach (var (ldap, pattern) in i.Template?.AttributeDefaults ?? new Dictionary<string, string>())
         {
             if (ldap.Equals("sAMAccountName", StringComparison.OrdinalIgnoreCase)) continue;
+            if (i.FormOwnedAttributes?.Contains(ldap, StringComparer.OrdinalIgnoreCase) == true) continue;
             var value = Resolve(i, pattern, sam);
             if (!string.IsNullOrWhiteSpace(value)) result[ldap] = value;
         }
@@ -121,10 +137,12 @@ public static class UserAttributeBuilder
         // Typed for this user, so they beat the template's defaults. sAMAccountName is excluded for the
         // same reason it is above: it is computed, and letting it be set here would let the logon name
         // disagree with the UPN and cn derived from it.
+        // Tokens resolve here too: a field prefilled from a template default can hold one.
         foreach (var (ldap, value) in i.ExtraAttributes ?? new Dictionary<string, string>())
         {
             if (ldap.Equals("sAMAccountName", StringComparison.OrdinalIgnoreCase)) continue;
-            if (!string.IsNullOrWhiteSpace(value)) result[ldap] = value.Trim();
+            var resolved = Resolve(i, value ?? string.Empty, sam);
+            if (!string.IsNullOrWhiteSpace(resolved)) result[ldap] = resolved.Trim();
         }
 
         // Ensure the essentials exist.

@@ -196,7 +196,7 @@ $step.Action = [UnifiedDirectoryManager.Models.ScenarioActionType]::RemoveFromGr
 $fwd = New-Object UnifiedDirectoryManager.Models.ForwardingTargetRef; $fwd.Identity = 'allsales@contoso.com'; $fwd.Name = 'All Sales'; $step.ForwardingTarget = $fwd
 $sc.Steps.Add($step); $st.S.Save($sc, $null)
 $f = OnPremFake
-$maint = [UnifiedDirectoryManager.Services.GroupReferenceMaintenance]::new($f, $st.T, $st.S)
+$maint = [UnifiedDirectoryManager.Services.ReferenceMaintenance]::new($f, $st.T, $st.S)
 $sweep = Run ($maint.UpgradeAllAsync($None))
 $back = $st.T.LoadAll()[0]
 Check 'the sweep gives an old template its GUIDs'         $GUID ($Links::GuidFor($back.GroupGuids, $GRP))
@@ -225,7 +225,7 @@ function DuringSweep([scriptblock]$update) {
     $t = New-Object UnifiedDirectoryManager.Models.UserTemplate; $t.Name = 'During a sweep'; $t.GroupDns.Add($GRP)
     $c = New-Object UnifiedDirectoryManager.Models.CloudGroupRef; $c.Id = 'm365-id'; $c.Name = 'Old cloud name'; $t.CloudGroups.Add($c)
     $st.T.Save($t, $null)
-    $m = [UnifiedDirectoryManager.Services.GroupReferenceMaintenance]::new($f, $st.T, $st.S)
+    $m = [UnifiedDirectoryManager.Services.ReferenceMaintenance]::new($f, $st.T, $st.S)
     $hold = [System.Threading.Tasks.TaskCompletionSource[bool]]::new()
     # Lets go by itself after 3 s, so an update that does block fails its check instead of hanging the suite.
     $f.HoldGuidLookups = [System.Threading.Tasks.Task]::WhenAny($hold.Task, [System.Threading.Tasks.Task]::Delay(3000))
@@ -308,7 +308,7 @@ Check '  after the groups that exist were still added'    $GRP (Safe { ($f2.Writ
 Write-Host "`n--- on-prem group: checks ---"
 $f = OnPremFake; $graph = New-Object UnifiedDirectoryManager.TestSupport.RenameGraphService
 $ex = New-Object UnifiedDirectoryManager.TestSupport.RenameExchangeService
-$st = Stores; $maint = [UnifiedDirectoryManager.Services.GroupReferenceMaintenance]::new($f, $st.T, $st.S)
+$st = Stores; $maint = [UnifiedDirectoryManager.Services.ReferenceMaintenance]::new($f, $st.T, $st.S)
 $svc = [UnifiedDirectoryManager.Services.GroupRenameService]::new($f, $graph, $ex, $maint)
 $s = Run ($svc.LoadAsync((Source $Origin::OnPremDn $GRP), $None))
 Check 'an on-prem group is renamed in AD'                 'OnPremAd' ([string]$s.Kind)
@@ -412,7 +412,7 @@ Check '  and keeps the old DN'                            $GRP $o.Identity
 $f = OnPremFake; $st = Stores
 $st.T.Save((& { $t = New-Object UnifiedDirectoryManager.Models.UserTemplate; $t.Name = 'Read-only'; $t.GroupDns.Add($GRP); $t }), $null)
 Get-ChildItem $st.T.TemplatesDirectory -File | ForEach-Object { $_.IsReadOnly = $true }
-$svc = [UnifiedDirectoryManager.Services.GroupRenameService]::new($f, $graph, $ex, [UnifiedDirectoryManager.Services.GroupReferenceMaintenance]::new($f, $st.T, $st.S))
+$svc = [UnifiedDirectoryManager.Services.GroupRenameService]::new($f, $graph, $ex, [UnifiedDirectoryManager.Services.ReferenceMaintenance]::new($f, $st.T, $st.S))
 $s = Run ($svc.LoadAsync((Source $Origin::OnPremDn $GRP), $None))
 $o = Run ($svc.ApplyAsync($s, (Request 'Sales East' 'Sales East' 'Sales East' $null), $None))
 Check 'a template that cannot be saved does not fail the rename' $true (Safe { $o.Succeeded })
@@ -436,7 +436,7 @@ $graph.Groups['sec-id'] = [UnifiedDirectoryManager.Models.CloudGroupNaming]::new
 $graph.Groups['team-id'] = [UnifiedDirectoryManager.Models.CloudGroupNaming]::new('team-id', 'Project X', 'projectx@contoso.com', 'projectx', [string[]]@('SMTP:projectx@contoso.com'), 'Microsoft 365', $true, $false, $null)
 $ex = New-Object UnifiedDirectoryManager.TestSupport.RenameExchangeService
 $ex.UnifiedAddresses['projectx@contoso.com'] = [System.Collections.Generic.List[string]]@('SMTP:projectx@contoso.com', 'smtp:projectx@contoso.onmicrosoft.com')
-$st = Stores; $f = OnPremFake; $maint = [UnifiedDirectoryManager.Services.GroupReferenceMaintenance]::new($f, $st.T, $st.S)
+$st = Stores; $f = OnPremFake; $maint = [UnifiedDirectoryManager.Services.ReferenceMaintenance]::new($f, $st.T, $st.S)
 $tplC = New-Object UnifiedDirectoryManager.Models.UserTemplate; $tplC.Name = 'Cloud'
 $cg = New-Object UnifiedDirectoryManager.Models.CloudGroupRef; $cg.Id = 'team-id'; $cg.Name = 'Project X'; $tplC.CloudGroups.Add($cg); $st.T.Save($tplC, $null)
 $svc = [UnifiedDirectoryManager.Services.GroupRenameService]::new($f, $graph, $ex, $maint)
@@ -479,7 +479,7 @@ $ex.Groups['dl-guid'] = [UnifiedDirectoryManager.Models.DistributionGroupNaming]
     'allsales@contoso.com', [string[]]@('SMTP:allsales@contoso.com', 'smtp:allsales@contoso.onmicrosoft.com'), $false, 'dl-entra-id', 'MailUniversalDistributionGroup')
 $graph = New-Object UnifiedDirectoryManager.TestSupport.RenameGraphService
 $graph.Groups['dl-entra-id'] = [UnifiedDirectoryManager.Models.CloudGroupNaming]::new('dl-entra-id', 'All Sales', 'allsales@contoso.com', 'allsales', [string[]]@(), 'Distribution', $false, $false, $null)
-$st = Stores; $f = OnPremFake; $maint = [UnifiedDirectoryManager.Services.GroupReferenceMaintenance]::new($f, $st.T, $st.S)
+$st = Stores; $f = OnPremFake; $maint = [UnifiedDirectoryManager.Services.ReferenceMaintenance]::new($f, $st.T, $st.S)
 $tplD = New-Object UnifiedDirectoryManager.Models.UserTemplate; $tplD.Name = 'DL'
 $dl = New-Object UnifiedDirectoryManager.Models.DistributionGroupRef; $dl.Id = 'dl-entra-id'; $dl.Name = 'All Sales'; $dl.Smtp = 'allsales@contoso.com'; $tplD.DistributionGroups.Add($dl); $st.T.Save($tplD, $null)
 $svc = [UnifiedDirectoryManager.Services.GroupRenameService]::new($f, $graph, $ex, $maint)

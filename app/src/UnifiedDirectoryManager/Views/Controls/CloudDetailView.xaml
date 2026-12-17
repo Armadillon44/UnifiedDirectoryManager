@@ -148,7 +148,7 @@
                             <Button x:Name="CloudRenameButton" Content="Rename…" Margin="8,0,0,0" Padding="8,1" FontSize="11"
                                     Command="{Binding RenameCommand}"
                                     Visibility="{Binding CanRename, Converter={StaticResource BoolToVis}}"
-                                    ToolTip="Changes the group's name and, optionally, its email address. A group synced from Active Directory is renamed there." />
+                                    ToolTip="Changes the name and, optionally, the email address (and a user's logon names). A user or group synced from Active Directory is renamed there." />
                         </StackPanel>
                     </StackPanel>
                 </DockPanel>

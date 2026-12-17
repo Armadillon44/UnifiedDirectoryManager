@@ -36,6 +36,15 @@ public sealed class RenameExchangeService : InertExchangeService
     /// <summary>Identities whose Microsoft 365 address change is refused.</summary>
     public HashSet<string> FailUnifiedFor { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Every identity a mailbox was looked up by, in order. No mailbox is ever found.</summary>
+    public List<string> MailboxLookups { get; } = new();
+
+    public override Task<MailboxInfo?> GetMailboxAsync(string identity, CancellationToken cancellationToken = default)
+    {
+        MailboxLookups.Add(identity);
+        return Task.FromResult<MailboxInfo?>(null);
+    }
+
     /// <summary>Recipients that hold a name or an address; FindRecipientConflictsAsync returns the ones that match.</summary>
     public List<(RecipientConflict Conflict, string Value)> Held { get; } = new();
 

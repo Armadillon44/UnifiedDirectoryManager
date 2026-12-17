@@ -21,7 +21,7 @@ public partial class MainViewModel : ObservableObject
     private readonly IExchangeService _exchange;
     private readonly ICredentialStore _credentials;
     private readonly ISavedSearchStore _savedSearches;
-    private readonly GroupReferenceMaintenance? _groupLinks;
+    private readonly ReferenceMaintenance? _groupLinks;
     private TreeNodeViewModel? _cloudRoot;
     private TreeNodeViewModel? _exchangeRoot;
     private bool _scenarioRunning; // guards against a second (fire-and-forget) scenario run overlapping
@@ -235,8 +235,8 @@ public partial class MainViewModel : ObservableObject
     // passwords at once needs its own confirmation and its own report of which secrets went where,
     // and that is a feature, not a menu entry (audit P8).
     [ObservableProperty] private bool _selectionIsOneUser;
-    /// <summary>Rename acts on exactly one group.</summary>
-    [ObservableProperty] private bool _selectionIsOneGroup;
+    /// <summary>Rename acts on exactly one user or group.</summary>
+    [ObservableProperty] private bool _selectionCanRename;
 
     /// <summary>
     /// What the toolbar shows, built from the operator's chosen ids (audit T1). Rebuilt rather than
@@ -253,7 +253,7 @@ public partial class MainViewModel : ObservableObject
     public MainViewModel(IDirectoryService directory, IDialogService dialogs, IScenarioStore scenarios,
         ISettingsStore settingsStore, AppSettings settings, IGraphService graph, IExchangeService exchange,
         ICredentialStore credentials, ISavedSearchStore savedSearches,
-        GroupReferenceMaintenance? groupLinks = null)
+        ReferenceMaintenance? groupLinks = null)
     {
         _directory = directory;
         _dialogs = dialogs;
@@ -307,7 +307,7 @@ public partial class MainViewModel : ObservableObject
         // When the edit pane commits a change (disable, attribute edit, group/member change),
         // refresh the list so it reflects the change (e.g. the greyed-out disabled state).
         Edit.ObjectChanged += () => _ = List.ReloadAsync();
-        Edit.GroupDnChanged += (oldDn, newDn) => _ = RetargetGroupReferencesAsync(oldDn, newDn);
+        Edit.DnChanged += (oldDn, newDn, isGroup) => _ = RetargetMovedAsync(oldDn, newDn, isGroup);
     }
 
     /// <summary>
@@ -564,21 +564,9 @@ public partial class MainViewModel : ObservableObject
         SweepGroupReferences(); // a group added in the editor gets its GUID now, while its DN still resolves
     }
 
-    /// <summary>
-    /// After this app moves a group: points the templates and scenarios that use it at its new DN. A reference
-    /// that already carries the GUID would be found anyway, but one written before GUIDs were stored names only
-    /// the old DN, and after the move nothing else could find it. Never throws: the move itself succeeded.
-    /// </summary>
-    private async Task RetargetGroupReferencesAsync(string oldDn, string newDn)
-    {
-        if (_groupLinks is null) return;
-        try
-        {
-            var guid = await _directory.GetObjectGuidAsync(newDn);
-            if (guid is not null) await _groupLinks.RetargetGroupAsync(guid, oldDn, newDn);
-        }
-        catch (Exception ex) { AppLog.Instance.Warn($"Could not update templates and scenarios for {newDn}: {ex.Message}"); }
-    }
+    /// <summary>After this app moves a user or group: points stored references at its new DN. Never throws.</summary>
+    private Task RetargetMovedAsync(string oldDn, string newDn, bool isGroup) =>
+        _groupLinks?.RetargetMovedAsync(oldDn, newDn, isGroup) ?? Task.CompletedTask;
 
     /// <summary>
     /// Runs the stored-group-reference sweep in the background. It never throws, and it logs what it changed and
@@ -1092,31 +1080,38 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Rename… on the selected group (list right-click, Action menu, toolbar). The dialog does the work; this
-    /// deals with the edit pane first if it holds that group, and shows the result afterwards.
+    /// Rename… on the selected user or group (list right-click, Action menu, toolbar). The dialog does the work;
+    /// this deals with the edit pane first if it holds that object, and shows the result afterwards.
     /// </summary>
-    [RelayCommand(CanExecute = nameof(SelectionIsOneGroup))]
+    [RelayCommand(CanExecute = nameof(SelectionCanRename))]
     private async Task RenameSelectedAsync()
     {
         var rows = SelectedRowsOrSingle();
-        if (rows.Count != 1 || rows[0].Type != AdObjectType.Group)
+        if (rows.Count != 1 || rows[0].Type is not (AdObjectType.Group or AdObjectType.User))
         {
-            _dialogs.Alert("Rename", "Select one group to rename.");
+            _dialogs.Alert("Rename", "Select one user or group to rename.");
             return;
         }
         var row = rows[0];
-        // The rename writes names the pane may be editing, and changes the group's DN.
+        // The rename writes names the pane may be editing, and changes the object's DN.
         if (!await ConfirmPaneBeforeAsync(rows)) return;
 
-        var outcome = _dialogs.ShowRenameGroup(new GroupRenameSource(GroupRenameOrigin.OnPremDn, row.DistinguishedName, row.Name));
-        if (outcome is null) return;
+        // Both outcomes reduce to the same four facts: the DN now, whether it finished, the name now, and why not.
+        (string Dn, bool Succeeded, string Name, string? Error)? result;
+        if (row.Type == AdObjectType.Group)
+            result = _dialogs.ShowRenameGroup(new GroupRenameSource(GroupRenameOrigin.OnPremDn, row.DistinguishedName, row.Name))
+                is { } g ? (g.Identity, g.Succeeded, g.ActualName, g.Error) : null;
+        else
+            result = _dialogs.ShowRenameUser(new UserRenameSource(UserRenameOrigin.OnPremDn, row.DistinguishedName, row.Name))
+                is { } u ? (u.Dn, u.Succeeded, u.ActualName, u.Error) : null;
+        if (result is not { } outcome) return;
 
-        // The pane follows the group to its new DN rather than going blank.
+        // The pane follows the object to its new DN rather than going blank.
         if (string.Equals(Edit.CurrentDn, row.DistinguishedName, StringComparison.OrdinalIgnoreCase))
-            await Edit.LoadAsync(outcome.Identity, AdObjectType.Group);
+            await Edit.LoadAsync(outcome.Dn, row.Type);
         await List.ReloadAsync();
         StatusMessage = outcome.Succeeded
-            ? $"Renamed “{row.Name}” to “{outcome.ActualName}”."
+            ? $"Renamed “{row.Name}” to “{outcome.Name}”."
             : $"The rename of “{row.Name}” did not finish: {outcome.Error}";
     }
 
@@ -1143,7 +1138,8 @@ public partial class MainViewModel : ObservableObject
             {
                 var newDn = await _directory.MoveObjectAsync(r.DistinguishedName, targetOuDn);
                 ok++;
-                if (r.Type == AdObjectType.Group) await RetargetGroupReferencesAsync(r.DistinguishedName, newDn);
+                if (r.Type is AdObjectType.Group or AdObjectType.User)
+                    await RetargetMovedAsync(r.DistinguishedName, newDn, r.Type == AdObjectType.Group);
             }
             catch (Exception ex) { errors.Add($"{r.Name}: {DirectoryService.Friendly(ex)}"); }
         }
@@ -1709,7 +1705,7 @@ public partial class MainViewModel : ObservableObject
         SelectionHasEnabled = rows.Any(r => r.Type is AdObjectType.User or AdObjectType.Computer && !r.IsDisabled);
         SelectionHasUsers = rows.Any(r => r.Type == AdObjectType.User);
         SelectionIsOneUser = SelectedRowsOrSingle() is { Count: 1 } one && one[0].Type == AdObjectType.User;
-        SelectionIsOneGroup = SelectedRowsOrSingle() is { Count: 1 } single && single[0].Type == AdObjectType.Group;
+        SelectionCanRename = SelectedRowsOrSingle() is { Count: 1 } single && single[0].Type is AdObjectType.Group or AdObjectType.User;
         SelectionHasGroups = rows.Any(r => r.Type == AdObjectType.Group);
 
         // The menu-bar entries for these actions disable with the selection; the context menu hides them.

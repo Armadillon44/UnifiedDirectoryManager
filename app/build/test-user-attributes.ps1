@@ -172,12 +172,12 @@ function NewUserVm {
 
 $vm = NewUserVm
 $vm.FirstName = 'Alan'; $vm.LastName = 'Turing'; $vm.EmployeeId = '  31415  '
-$row = $map.Invoke($null, @($vm, $null))
+$row = $map.Invoke($null, @($vm))
 Check 'a captured row carries it'  '31415' $row.AttributeOverrides['employeeID']
 
 $vm2 = NewUserVm
 $vm2.FirstName = 'Alan'; $vm2.LastName = 'Turing'
-$row2 = $map.Invoke($null, @($vm2, $null))
+$row2 = $map.Invoke($null, @($vm2))
 Check 'and a blank box carries none' $false $row2.AttributeOverrides.ContainsKey('employeeID')
 
 # Round trip: seed the form from a row, then map it back.
@@ -189,16 +189,16 @@ $imported.AttributeOverrides['department'] = 'Hut 8'
 $vm3 = NewUserVm
 [void]$seed.Invoke($null, @($vm3, $imported))
 Check 'editing a row shows its employee ID' '27182' $vm3.EmployeeId
-$back = $map.Invoke($null, @($vm3, $imported))
+$back = $map.Invoke($null, @($vm3))
 Check 'and it survives the round trip'      '27182' $back.AttributeOverrides['employeeID']
-# The pre-existing half: the form has no Job title or Department box, so those only survive by being
-# carried forward from the row being edited.
+# The form shows them now, in the details every user form shares, so they survive by being shown and read
+# back rather than carried forward unseen.
 Check 'as does Job title'                   'Cryptanalyst' $back.AttributeOverrides['title']
 Check 'and Department'                      'Hut 8'        $back.AttributeOverrides['department']
 
 # Clearing the box must actually clear it, not fall back to the carried-forward value.
 $vm3.EmployeeId = ''
-$cleared = $map.Invoke($null, @($vm3, $imported))
+$cleared = $map.Invoke($null, @($vm3))
 Check 'clearing the box removes it'         $false $cleared.AttributeOverrides.ContainsKey('employeeID')
 Check 'without disturbing the others'       'Hut 8' $cleared.AttributeOverrides['department']
 Write-Host "`n== one resolver, not one per window (F26) ==" -ForegroundColor Cyan
@@ -375,14 +375,8 @@ Check '  no TargetNullValue hack left'  $false ($nuXaml -match 'TargetNullValue=
 # The short circuit that made from-scratch build no attributes at all, so the create failed at
 # "could not derive a common name" -- the very gate this feature was supposed to remove.
 Check 'BuildAttributes has no gate'     $false ($nuVm -match 'SelectedTemplate is null[\s\S]{0,40}new Dictionary')
-# The Details block appears only from scratch: a hidden field overriding a template default would be worse
-# than not offering it.
-Check 'Details are from-scratch only'   $true ($nuXaml -match 'IsFromScratch, Converter=\{StaticResource BoolToVis\}')
-Check '  and so is the attribute set'   $true ($nuVm -match 'if \(!IsFromScratch\) return extras;')
-foreach ($f in 'JobTitle', 'Department', 'Company', 'Office', 'Telephone', 'UserDescription') {
-    Check "  the form binds $f"         $true ($nuXaml -match ("Binding " + $f + ","))
-}
-Check 'anything else is reachable'      $true ($nuXaml -match 'AddExtraAttributeCommand')
+# The details used to appear only from scratch. They are now the control every user form shares, shown and
+# prefilled whichever template is chosen; test-user-forms.ps1 drives that behaviour rather than reading markup.
 # Validation no longer demands a template; the cn and sam checks are the real requirement.
 Check 'a template is not required'      $false ($nuVm -match 'Select a template first')
 

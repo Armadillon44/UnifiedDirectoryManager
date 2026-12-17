@@ -148,6 +148,18 @@ public interface IGraphService
     /// <summary>The IDs of the groups whose display name is exactly <paramref name="displayName"/>.</summary>
     Task<IReadOnlyList<string>> FindGroupIdsByDisplayNameAsync(string displayName, CancellationToken cancellationToken = default);
 
+    /// <summary>A user's names, by object ID or UPN; null when there is no such user.</summary>
+    Task<CloudUserNaming?> GetUserNamingAsync(string idOrUpn, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The cloud copy of an on-prem user, found by its SID ("S-1-5-21-…"); null when it has none. The SID never
+    /// changes, so this finds the user before, during and after a rename, unlike the UPN.
+    /// </summary>
+    Task<CloudUserNaming?> GetUserNamingByOnPremSidAsync(string onPremSid, CancellationToken cancellationToken = default);
+
+    /// <summary>The tenant's verified domains: the only suffixes a synced user's UPN keeps in Microsoft 365.</summary>
+    Task<IReadOnlyList<string>> GetVerifiedDomainsAsync(CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Directly assigns a license SKU to a user. Prefer group-based licensing where it exists; this is the
     /// direct-assignment path. Fails if the user has no usageLocation or no units are available.

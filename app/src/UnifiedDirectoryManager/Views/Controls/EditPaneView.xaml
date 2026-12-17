@@ -170,8 +170,8 @@
                         <Button Content="Unlock" Command="{Binding UnlockCommand}"
                                 Visibility="{Binding IsUser, Converter={StaticResource BoolToVis}}" />
                         <Button x:Name="RenameButton" Content="Rename…" Command="{Binding RenameCommand}"
-                                Visibility="{Binding IsGroup, Converter={StaticResource BoolToVis}}"
-                                ToolTip="Changes the group's name, pre-Windows 2000 name and display name, and optionally its email address." />
+                                Visibility="{Binding CanRename, Converter={StaticResource BoolToVis}}"
+                                ToolTip="Changes the names, and optionally the logon names and email address." />
                     </WrapPanel>
                 </DockPanel>
             </Border>

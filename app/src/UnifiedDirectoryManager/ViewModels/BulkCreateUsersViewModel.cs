@@ -231,7 +231,12 @@ public partial class BulkCreateUsersViewModel : ObservableObject
             };
             var b = UserAttributeBuilder.Build(input);
             var attrs = new Dictionary<string, string>(b.Attributes, StringComparer.OrdinalIgnoreCase);
-            foreach (var (k, v) in row.AttributeOverrides) if (!string.IsNullOrWhiteSpace(v)) attrs[k] = v;
+            // Overrides win over the template. A value the form prefilled from a template default may hold a token.
+            foreach (var (k, v) in row.AttributeOverrides)
+            {
+                var resolved = UserAttributeBuilder.Resolve(input.Tokens, v ?? string.Empty, sam).Trim();
+                if (!string.IsNullOrWhiteSpace(resolved)) attrs[k] = resolved;
+            }
 
             if (!attrs.TryGetValue("cn", out var cn) || string.IsNullOrWhiteSpace(cn))
             { problems.Add($"Row {idx} ({sam}): can’t derive a name (cn)."); continue; }

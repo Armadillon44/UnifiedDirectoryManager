@@ -714,6 +714,29 @@ public sealed class DirectoryService : IDirectoryService
             return owners;
         }, cancellationToken);
 
+    public Task<IReadOnlyList<string>> FindUpnOwnersAsync(string upn, CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyList<string>>(() =>
+        {
+            var value = (upn ?? string.Empty).Trim();
+            if (value.Length == 0) return Array.Empty<string>();
+            using var root = Required.CreateEntry();
+            using var searcher = new DirectorySearcher(root)
+            {
+                SearchScope = SearchScope.Subtree,
+                Filter = $"(userPrincipalName={LdapFilter.EscapeValue(value)})",
+                PageSize = 100,
+            };
+            searcher.PropertiesToLoad.Add("distinguishedName");
+            using var results = searcher.FindAll();
+            var owners = new List<string>();
+            foreach (SearchResult r in results)
+            {
+                var dn = GetString(r, "distinguishedName");
+                if (!string.IsNullOrEmpty(dn)) owners.Add(dn);
+            }
+            return owners;
+        }, cancellationToken);
+
     public Task ResetPasswordAsync(
         string distinguishedName, string newPassword, bool mustChangeAtNextLogon, bool unlock,
         CancellationToken cancellationToken = default)

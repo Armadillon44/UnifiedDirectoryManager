@@ -112,7 +112,9 @@ public partial class CloudTabViewModel : ObservableObject
 
     private async Task<CloudObjectRow?> BuildUserRowAsync()
     {
-        var info = await _graph.GetUserByUpnAsync(_upn!);
+        // By SID first: a renamed user's new UPN is unknown to Entra until the next sync.
+        var key = await CloudUserLookup.ResolveAsync(_graph, _sid, _upn);
+        var info = await _graph.GetUserByUpnAsync(key.ForGraph ?? _upn!);
         if (info is null) return null;
         var row = new CloudObjectRow { Id = info.Id, DisplayName = info.DisplayName ?? _upn!, Kind = CloudObjectKind.User };
         row.Values["userPrincipalName"] = info.UserPrincipalName ?? _upn!;

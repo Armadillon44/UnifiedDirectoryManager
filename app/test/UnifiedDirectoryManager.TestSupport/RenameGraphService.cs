@@ -58,4 +58,35 @@ public sealed class RenameGraphService : InertGraphService
     public override Task<IReadOnlyList<string>> FindGroupIdsByDisplayNameAsync(string displayName, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<string>>(
             GroupIdsByName.TryGetValue(displayName, out var ids) ? ids.ToList() : new List<string>());
+
+    /// <summary>Cloud users by object ID. GetUserNamingAsync also finds one by its UPN, as Graph does.</summary>
+    public Dictionary<string, CloudUserNaming> Users { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public override Task<CloudUserNaming?> GetUserNamingAsync(string idOrUpn, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Users.TryGetValue(idOrUpn, out var u)
+            ? u
+            : Users.Values.FirstOrDefault(x => string.Equals(x.UserPrincipalName, idOrUpn, StringComparison.OrdinalIgnoreCase)));
+
+    public override Task<CloudUserNaming?> GetUserNamingByOnPremSidAsync(string onPremSid, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Users.Values.FirstOrDefault(x => string.Equals(x.OnPremSid, onPremSid, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>Every key a user's cloud groups were read by, in order. The user is in none.</summary>
+    public List<string> UserGroupLookups { get; } = new();
+
+    public override Task<IReadOnlyList<CloudGroup>> GetUserGroupsByUpnAsync(string upnOrId, CancellationToken cancellationToken = default)
+    {
+        UserGroupLookups.Add(upnOrId);
+        return Task.FromResult<IReadOnlyList<CloudGroup>>(Array.Empty<CloudGroup>());
+    }
+
+    /// <summary>The tenant's verified domains.</summary>
+    public List<string> VerifiedDomains { get; } = new() { "contoso.com" };
+
+    /// <summary>When set, GetVerifiedDomainsAsync fails, as Graph does without the permission.</summary>
+    public bool FailVerifiedDomains { get; set; }
+
+    public override Task<IReadOnlyList<string>> GetVerifiedDomainsAsync(CancellationToken cancellationToken = default) =>
+        FailVerifiedDomains
+            ? Task.FromException<IReadOnlyList<string>>(new InvalidOperationException("the domains could not be read"))
+            : Task.FromResult<IReadOnlyList<string>>(VerifiedDomains.ToList());
 }

@@ -1,9 +1,27 @@
 # Rename users and groups
 
-Status: **group rename built (2026-11-16), not yet tried against a live DC or tenant.** Users come later;
-their decisions (D2 to D5 below) are still open.
+Status: **group rename built (2026-11-16) and user rename built (2026-12-17); neither tried yet against a live
+DC or tenant.**
 
-Built:
+Built for users (2026-12-17):
+
+- `UserRenameService` (load, checks, one modify plus a modify-DN, read-back) and `UserNaming` (user logon-name and
+  UPN rules, the address planner); the Rename User dialog (`RenameUserViewModel` / `RenameUserWindow`).
+- Entry points: Action ▸ Rename… (now users and groups), the list's right-click, the edit pane's Rename…, the
+  toolbar catalogue item (`rename`), and Rename… on a synced user in the Entra list and on a mailbox in the
+  Exchange list (both followed to AD by SID; a cloud-only user is refused with a message).
+- `IDirectoryService.FindUpnOwnersAsync`; Graph `GetUserNamingAsync`, `GetUserNamingByOnPremSidAsync`,
+  `GetVerifiedDomainsAsync` (from `/organization`, which Organization.Read.All covers).
+- G3: `CloudUserLookup` finds a user's cloud copy by SID first, then UPN. Wired into the edit pane's Cloud tab,
+  Exchange tab, cloud Member Of and cloud/Exchange group changes. Not yet in the scenario runner, Copy Groups,
+  New Cloud Group or the main window's cloud lookups, which run after a sync in practice.
+- G2 for users: `UserTemplate.ManagerGuid`; the sweep learns and follows it; `ReferenceMaintenance.RetargetUserAsync`
+  after an in-app rename or move (template managers; scenario forwarding targets when the address changes).
+  `GroupReferenceMaintenance` became `ReferenceMaintenance`.
+- The address checks recognise the user's own cloud copy (by the Entra ID the SID lookup returns), as for groups.
+- Tests: `app/build/test-user-rename.ps1`, in CI.
+
+Built for groups (2026-11-16):
 
 - `GroupRenameService` (routing, checks, writes, read-back) and `GroupNaming` (rules, address suggestion,
   `proxyAddresses` planning); the Rename Group dialog (`RenameGroupViewModel` / `RenameGroupWindow`).
@@ -14,7 +32,7 @@ Built:
   `FindGroupIdsByDisplayNameAsync`; Exchange host ops `get-dl-naming`, `rename-dl`, `set-unified-primary`,
   `recipient-conflicts`.
 - GUID-backed references: `UserTemplate.GroupGuids`, `ScenarioStep.GroupGuids`, `GroupLinks` (resolve,
-  retarget, carry), `GroupReferenceMaintenance` (sweep on connect and after the editors close, retarget after
+  retarget, carry), `ReferenceMaintenance` (sweep on connect and after the editors close, retarget after
   an in-app rename or move, cloud name refresh). The scenario runner resolves groups by GUID at run time.
   One instance for the app, behind one lock that every caller waits on asynchronously: a sweep holds it while its
   directory lookups come back to the UI thread, so blocking that thread for the lock would freeze the window.
@@ -30,6 +48,32 @@ Built:
 
 Graph has no contact-read permission in this app (`OrgContact.Read.All` is not requested), so mail contacts
 are checked through Exchange when it is connected; the Graph contact lookup is allowed to be refused.
+
+## Locked decisions for user rename (2026-12-17)
+
+| Decision | Choice |
+|---|---|
+| D1 Scope | On-prem AD users only, synced or not. A synced user opened from the Entra or Exchange list is followed to AD by SID. Cloud-only users are out. |
+| D2 What changes | Names by default (first, last, full, display). "Also change the logon name and email" adds sAMAccountName, the UPN and the primary address. |
+| D3 Old addresses | An option, "Keep the old addresses as aliases", ticked by default. Unticked removes every replaced address (with a warning that mail to them is rejected). |
+| D4 Stored references | The template default manager is stored by objectGUID too, as group references are. |
+| D5 Sync | A "Sync now" button, as for groups. |
+| Extra fields | None added beyond making the user forms match (see below). |
+
+The address planner: the new address becomes `SMTP:` and goes first; every SMTP address whose local part is an
+old name (the old primary's local part, the old sAMAccountName, the old UPN prefix) gets a counterpart with the
+matching new name at the same domain; each replaced address is kept as `smtp:` or dropped per D3; the old
+primary is replaced even when only its domain changes; X500, SIP and unrelated aliases stay. `mailNickname`
+follows only when it was the old logon name or the old primary's local part.
+
+Done alongside (2026-12-17, the user's request): **every user-creating form has the same fields.** New User,
+Copy User, Bulk Create rows and the template editor share `UserDetailsViewModel` / `UserDetailsFields` (title,
+department, company, office, telephone, description, street, city, state, ZIP, country, other attributes). New
+User shows them with a template too, prefilled and form-owned (`UserAttributeBuilder.Input.FormOwnedAttributes`),
+plus a Display name box. Copy User copies company (not telephone or description) and writes the template's
+proxies. Bulk rows keep what the form holds. The template editor has logon-name and display-name pattern boxes.
+Fixed on the way: the "Other attributes" picker bound `SelectedValuePath="Ldap"`, a property `AttributeMeta`
+does not have. Tests: `app/build/test-user-forms.ps1`, in CI.
 
 ## Locked decisions for group rename (2026-11-16)
 
@@ -176,7 +220,7 @@ UPN it was just created with, so a rename does not affect them.
 
 ---
 
-## Open decisions
+## Open decisions (as researched; all now settled, see the locked tables above)
 
 | # | Decision | Recommended | Alternatives |
 |---|---|---|---|

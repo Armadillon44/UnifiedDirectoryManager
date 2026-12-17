@@ -2,6 +2,7 @@
         x:Name="Root"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:UnifiedDirectoryManager.Views.Controls"
         Title="Copy User" Height="660" Width="820"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <Grid Margin="14">
@@ -21,7 +22,7 @@
         <ScrollViewer Grid.Row="0" Grid.Column="0" VerticalScrollBarVisibility="Auto" Margin="0,0,12,0">
             <StackPanel>
                 <TextBlock TextWrapping="Wrap" Foreground="#666" Margin="0,0,0,8"
-                           Text="New user copied from the selected user. Naming autofills from the chosen naming-convention template; address, office, title, role, department, manager and group memberships are copied from the source (groups editable at right). Employee ID is NOT copied — it identifies a person, so enter the new user's own." />
+                           Text="New user copied from the selected user. Naming autofills from the chosen naming-convention template; title, department, company, office, address, manager and group memberships are copied from the source (groups editable at right). Employee ID, telephone and description are NOT copied: they belong to the person, so enter the new user's own." />
                 <TextBlock Text="Naming convention (template)" Style="{StaticResource FieldLabel}" />
                 <ComboBox ItemsSource="{Binding NamingTemplates}" SelectedItem="{Binding SelectedNamingChoice}"
                           DisplayMemberPath="Label" MaxDropDownHeight="320"
@@ -45,6 +46,11 @@
                 <TextBox Text="{Binding Upn, UpdateSourceTrigger=PropertyChanged}" />
                 <TextBlock Text="Email (mail)" Style="{StaticResource FieldLabel}" />
                 <TextBox Text="{Binding Email, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock Text="Proxy addresses (one per line)" Style="{StaticResource FieldLabel}" />
+                <TextBox x:Name="ProxyAddressesBox" Text="{Binding ProxyAddressesText, UpdateSourceTrigger=PropertyChanged}"
+                         AcceptsReturn="True" TextWrapping="NoWrap" Height="56" VerticalScrollBarVisibility="Auto"
+                         FontFamily="Consolas"
+                         ToolTip="From the naming template's proxy patterns, until you edit it. e.g. SMTP:user@lacrossefootwear.com (primary, uppercase), smtp:user@danner.com (alias)" />
 
                 <TextBlock Text="Manager" Style="{StaticResource FieldLabel}" />
                 <DockPanel>
@@ -53,24 +59,9 @@
                     <TextBox Text="{Binding ManagerDisplay, Mode=OneWay}" IsReadOnly="True" />
                 </DockPanel>
 
-                <TextBlock Text="Title" Style="{StaticResource FieldLabel}" />
-                <TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock Text="Department" Style="{StaticResource FieldLabel}" />
-                <TextBox Text="{Binding Department, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock Text="Office" Style="{StaticResource FieldLabel}" />
-                <TextBox Text="{Binding Office, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock Text="Street address" Style="{StaticResource FieldLabel}" />
-                <TextBox Text="{Binding Street, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock Text="City" Style="{StaticResource FieldLabel}" />
-                <TextBox Text="{Binding City, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock Text="State / province" Style="{StaticResource FieldLabel}" />
-                <TextBox Text="{Binding State, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock Text="ZIP / postal code" Style="{StaticResource FieldLabel}" />
-                <TextBox Text="{Binding PostalCode, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock Text="Country/region" Style="{StaticResource FieldLabel}" />
-                <ComboBox ItemsSource="{Binding Countries}" DisplayMemberPath="Display" SelectedItem="{Binding SelectedCountry}"
-                          IsEditable="True" IsTextSearchEnabled="True" MaxDropDownHeight="320"
-                          ToolTip="Sets country name (co), two-letter code (c) and numeric code (countryCode) together." />
+                <!-- The same detail fields as New User and the template editor: one shared control. -->
+                <TextBlock Text="Details" FontWeight="SemiBold" Margin="0,12,0,2" />
+                <controls:UserDetailsFields x:Name="DetailsFields" DataContext="{Binding Details}" />
 
                 <TextBlock Text="Target OU" Style="{StaticResource FieldLabel}" />
                 <DockPanel>

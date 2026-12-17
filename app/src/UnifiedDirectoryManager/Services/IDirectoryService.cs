@@ -208,6 +208,13 @@ public interface IDirectoryService
     Task<IReadOnlyList<string>> FindAddressOwnersAsync(string address, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The DNs of every object in the connected domain whose <c>userPrincipalName</c> is <paramref name="upn"/>,
+    /// ignoring case as AD does. The DC also enforces forest-wide uniqueness when the UPN is written, so a clash in
+    /// another domain is still refused, atomically; this is what lets the operator see a clash before that.
+    /// </summary>
+    Task<IReadOnlyList<string>> FindUpnOwnersAsync(string upn, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sets a new password for a user via ADSI <c>SetPassword</c>, sets <c>pwdLastSet</c> to require (or
     /// not) a change at next logon, and optionally unlocks the account. The password is never logged.
     /// </summary>

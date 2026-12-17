@@ -50,60 +50,31 @@ public partial class NewUserViewModel : ObservableObject
     /// </summary>
     public bool HasSecrets => GeneratedPassword.Length > 0 || TapCode.Length > 0;
 
-    // --- Details: the attributes a template would otherwise have supplied -------------------------
-    // The handful a new hire normally needs, as ordinary fields. Anything else goes through
-    // ExtraAttributeRows, which reaches the whole catalogue — the same mechanism the template editor
-    // uses, so there is one way to set an arbitrary attribute rather than two.
-    [ObservableProperty] private string _jobTitle = string.Empty;
-    [ObservableProperty] private string _department = string.Empty;
-    [ObservableProperty] private string _company = string.Empty;
-    [ObservableProperty] private string _office = string.Empty;
-    [ObservableProperty] private string _telephone = string.Empty;
-    [ObservableProperty] private string _userDescription = string.Empty;
+    // --- Details: organization, contact and address, plus any other attribute ------------------------
+    /// <summary>
+    /// The same detail fields every user-creating form has (<see cref="UserDetailsViewModel"/>). Prefilled from
+    /// the template's defaults and editable whichever is chosen: they were hidden once a template was picked, so a
+    /// title or description that differed from the template could not be set at all.
+    /// </summary>
+    public UserDetailsViewModel Details { get; } = new();
 
-    /// <summary>Any other attribute, picked from the catalogue. Empty unless the operator adds one.</summary>
-    public ObservableCollection<TemplateAttributeRow> ExtraAttributeRows { get; } = new();
-
-    [RelayCommand] private void AddExtraAttribute() => ExtraAttributeRows.Add(new TemplateAttributeRow());
-
-    [RelayCommand]
-    private void RemoveExtraAttribute(TemplateAttributeRow? row)
-    {
-        if (row is not null) { ExtraAttributeRows.Remove(row); RefreshPreview(); }
-    }
+    /// <summary>The display name: what the template's pattern makes of the names, until it is edited.</summary>
+    [ObservableProperty] private string _displayName = string.Empty;
+    private string _lastDisplaySuggestion = string.Empty;
 
     /// <summary>
-    /// The Details fields and any ad-hoc rows, as an attribute set. Only in from-scratch mode: with a
-    /// template selected these fields are hidden, and a hidden field silently overriding a template
-    /// default would be worse than not having them.
+    /// What this form sets on top of the template: the details, and the display name. The details are
+    /// form-owned (<see cref="UserAttributeBuilder.Input.FormOwnedAttributes"/>), so a field cleared here stays
+    /// cleared rather than the template's default coming back unseen.
     /// </summary>
     private IReadOnlyDictionary<string, string> ExtraAttributes()
     {
-        var extras = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (!IsFromScratch) return extras;
-
-        void Put(string ldap, string value)
-        {
-            if (!string.IsNullOrWhiteSpace(value)) extras[ldap] = value.Trim();
-        }
-        Put("title", JobTitle);
-        Put("department", Department);
-        Put("company", Company);
-        Put("physicalDeliveryOfficeName", Office);
-        Put("telephoneNumber", Telephone);
-        Put("description", UserDescription);
-
-        // Last one wins for a duplicated attribute, which is what the row order implies on screen.
-        foreach (var row in ExtraAttributeRows) Put(row.LdapName, row.Value);
+        var extras = Details.ToAttributes();
+        if (!string.IsNullOrWhiteSpace(DisplayName)) extras["displayName"] = DisplayName.Trim();
         return extras;
     }
 
-    partial void OnJobTitleChanged(string value) => RefreshPreview();
-    partial void OnDepartmentChanged(string value) => RefreshPreview();
-    partial void OnCompanyChanged(string value) => RefreshPreview();
-    partial void OnOfficeChanged(string value) => RefreshPreview();
-    partial void OnTelephoneChanged(string value) => RefreshPreview();
-    partial void OnUserDescriptionChanged(string value) => RefreshPreview();
+    partial void OnDisplayNameChanged(string value) => RefreshPreview();
     public ObservableCollection<PreviewRow> Preview { get; } = new();
 
     /// <summary>Editable group memberships — auto-filled from the template, then the operator can add/remove.
@@ -221,6 +192,8 @@ public partial class NewUserViewModel : ObservableObject
         _cloudProvisioning = cloudProvisioning;
         _settings = settings;
         _entraConnectServer = settings.EntraConnectServer ?? string.Empty;
+        // The details feed the preview like every other field.
+        Details.Changed += RefreshPreview;
         // Selecting cloud / Exchange groups makes the sync mandatory; keep the dependent state in sync.
         CloudGroups.CollectionChanged += OnGroupRowsChanged;
         DistributionGroups.CollectionChanged += OnGroupRowsChanged;
@@ -398,6 +371,9 @@ public partial class NewUserViewModel : ObservableObject
             foreach (var g in value.DistributionGroups)
                 DistributionGroups.Add(new TemplateCopyGroupRow { Name = g.Name, Id = g.Id, Channel = GroupChannel.ExchangeOnline, Smtp = g.Smtp });
         }
+        // The template's details go into the fields, except over anything the operator has typed. With no
+        // template, the fields the template filled are cleared, like its groups and manager.
+        Details.ApplyDefaults(value?.AttributeDefaults);
         // (CloudGroups.CollectionChanged keeps SyncMandatory/RunEntraSync in sync.)
         ApplySuggestions(force: true); // a new template resets the suggested email/UPN/proxies
         RefreshPreview();
@@ -429,6 +405,7 @@ public partial class NewUserViewModel : ObservableObject
     {
         Template = SelectedTemplate,
         ExtraAttributes = ExtraAttributes(),
+        FormOwnedAttributes = UserDetailsViewModel.OwnedLdap,
         FirstName = FirstName, MiddleName = MiddleName, LastName = LastName, Initials = Initials,
         SamOverride = SamOverride, UpnSuffix = UpnSuffix,
         Email = Email, Upn = Upn, ManagerDn = _managerDn, ProxyAddressesText = ProxyAddressesText,
@@ -448,6 +425,8 @@ public partial class NewUserViewModel : ObservableObject
         if (force || Email == _lastEmailSuggestion) { Email = s.Email; _lastEmailSuggestion = s.Email; }
         if (force || Upn == _lastUpnSuggestion) { Upn = s.Upn; _lastUpnSuggestion = s.Upn; }
         if (force || ProxyAddressesText == _lastProxySuggestion) { ProxyAddressesText = s.ProxyText; _lastProxySuggestion = s.ProxyText; }
+        var display = UserAttributeBuilder.SuggestDisplayName(BuilderInput());
+        if (force || DisplayName == _lastDisplaySuggestion) { DisplayName = display; _lastDisplaySuggestion = display; }
     }
 
     private IReadOnlyList<string> ResolvedProxies() => UserAttributeBuilder.ResolveProxies(ProxyAddressesText);

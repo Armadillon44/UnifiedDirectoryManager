@@ -84,14 +84,14 @@ public sealed record GroupRenameSubject
 public sealed record GroupRenameRequest(string Name, string DisplayName, string? SamAccountName, string? NewPrimaryAddress);
 
 /// <summary>One line of the before-and-after confirmation.</summary>
-public sealed record GroupRenameChange(string What, string Before, string After);
+public sealed record RenameChange(string What, string Before, string After);
 
 /// <summary>The result of checking a request before anything is written.</summary>
 /// <param name="Problems">Reasons the rename cannot go ahead. Any one blocks it.</param>
 /// <param name="Warnings">Things the operator should know, which do not block.</param>
 /// <param name="Changes">What will change, for the confirmation.</param>
-public sealed record GroupRenameCheck(
-    IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings, IReadOnlyList<GroupRenameChange> Changes)
+public sealed record RenameCheck(
+    IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings, IReadOnlyList<RenameChange> Changes)
 {
     public bool CanApply => Problems.Count == 0 && Changes.Count > 0;
 }

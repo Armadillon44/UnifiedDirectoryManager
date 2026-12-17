@@ -282,6 +282,12 @@ public sealed class FakeDirectoryService : IDirectoryService
             AddressOwners.TryGetValue(bare, out var owners) ? owners.ToList() : new List<string>());
     }
 
+    /// <summary>Owners per UPN, as FindUpnOwnersAsync reports them.</summary>
+    public Dictionary<string, List<string>> UpnOwners { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<IReadOnlyList<string>> FindUpnOwnersAsync(string upn, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<string>>(UpnOwners.TryGetValue(upn.Trim(), out var owners) ? owners.ToList() : new List<string>());
+
     /// <summary>DNs that exist besides those in <see cref="Objects"/>, for ExistsAsync.</summary>
     public HashSet<string> ExistingDns { get; } = new(StringComparer.OrdinalIgnoreCase);
 

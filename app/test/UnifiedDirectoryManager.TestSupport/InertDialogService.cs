@@ -153,6 +153,18 @@ public class InertDialogService : IDialogService
         return RenameOutcome;
     }
 
+    /// <summary>What <see cref="ShowRenameUser"/> returns: null is the operator cancelling the dialog.</summary>
+    public UserRenameOutcome? UserRenameOutcome { get; set; }
+
+    /// <summary>Every user the rename dialog was opened for, in order.</summary>
+    public List<UserRenameSource> UserRenameRequests { get; } = new();
+
+    public virtual UserRenameOutcome? ShowRenameUser(UserRenameSource source)
+    {
+        UserRenameRequests.Add(source);
+        return UserRenameOutcome;
+    }
+
     /// <summary>The delete confirmation. Answers ConfirmAnswer, and never asks to record the deletion.</summary>
     public virtual bool? ConfirmDelete(string title, string heading, IEnumerable<string> lines,
                                        string? requiredPhrase, bool offerRecord, bool recordDefault)

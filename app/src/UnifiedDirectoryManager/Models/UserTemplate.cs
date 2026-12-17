@@ -33,6 +33,12 @@ public sealed class UserTemplate
     public Dictionary<string, string> GroupGuids { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The objectGUID of the default manager in <c>AttributeDefaults["manager"]</c>, which holds a DN. Kept for the
+    /// same reason as <see cref="GroupGuids"/>: renaming or moving the manager changes the DN, never the GUID.
+    /// </summary>
+    public string? ManagerGuid { get; set; }
+
+    /// <summary>
     /// Entra ID (cloud) security / Microsoft 365 groups the new user is added to after creation (via Microsoft
     /// Graph). Because cloud group membership requires the user to exist in Entra first, selecting any of these
     /// makes a post-create Entra Connect sync mandatory (the new-user wizard runs the sync, waits for the user

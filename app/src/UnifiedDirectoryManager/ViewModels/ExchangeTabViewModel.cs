@@ -22,6 +22,12 @@ public partial class ExchangeTabViewModel : ObservableObject
 
     private string? _identity; // the mailbox identity (UPN/primary SMTP) of the selected user
 
+    /// <summary>
+    /// The on-prem user's SID, until the first look-up has used it to find the cloud UPN. A renamed user's new UPN
+    /// is unknown to Exchange until the next sync; the SID finds the mailbox in the meantime.
+    /// </summary>
+    private string? _onPremSid;
+
     [ObservableProperty] private string? _signedInAccount;
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private string _statusMessage = string.Empty;
@@ -65,8 +71,11 @@ public partial class ExchangeTabViewModel : ObservableObject
     /// Points the tab at an AD object's mailbox identity, from the edit pane. Only a user has one — a group or
     /// a computer resolves to no target at all, which leaves the tab reporting that there is nothing to act on.
     /// </summary>
-    public void SetTarget(AdObjectType type, string? identity) =>
+    public void SetTarget(AdObjectType type, string? identity, string? onPremSid = null)
+    {
         SetTarget(type == AdObjectType.User ? identity : null);
+        _onPremSid = type == AdObjectType.User ? onPremSid : null;
+    }
 
     /// <summary>
     /// Points the tab at a mailbox identity directly. The cloud pane already knows it is looking at a mailbox,
@@ -75,6 +84,7 @@ public partial class ExchangeTabViewModel : ObservableObject
     public void SetTarget(string? identity)
     {
         _identity = string.IsNullOrWhiteSpace(identity) ? null : identity!.Trim();
+        _onPremSid = null;
         HasResult = false;
         ClearDetail();
         RefreshStatus();
@@ -248,6 +258,13 @@ public partial class ExchangeTabViewModel : ObservableObject
     /// <summary>Reads the mailbox and populates the display fields (or sets a not-found status).</summary>
     private async Task LoadCoreAsync()
     {
+        if (_onPremSid is { } sid)
+        {
+            // Once per target: every later action uses the UPN this finds.
+            _onPremSid = null;
+            try { _identity = (await CloudUserLookup.ResolveAsync(_graph, sid, _identity)).Upn ?? _identity; }
+            catch (Exception ex) { AppLog.Instance.Warn($"Could not look the user up by SID; using {_identity}: {ex.Message}"); }
+        }
         var mb = await _exchange.GetMailboxAsync(_identity!);
         if (mb is null)
         {

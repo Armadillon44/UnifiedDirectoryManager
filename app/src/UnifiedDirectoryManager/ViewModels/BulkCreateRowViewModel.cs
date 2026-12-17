@@ -41,8 +41,15 @@ public partial class BulkCreateRowViewModel : ObservableObject
     /// <summary>Per-row Exchange Online distribution / mail-enabled security groups.</summary>
     public ObservableCollection<DistributionGroupRef> DistributionGroups { get; } = new();
 
-    /// <summary>Extra attribute overrides keyed by lDAPDisplayName (from a CSV import).</summary>
+    /// <summary>Extra attribute overrides keyed by lDAPDisplayName (from a CSV import, or the form).</summary>
     public Dictionary<string, string> AttributeOverrides { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The attributes the New User form owned when this row was last saved from it. The template’s defaults for
+    /// them are not applied, so a detail cleared in the form stays cleared. Empty for a row imported from a CSV,
+    /// which sets only the columns it has and leaves the template to supply the rest.
+    /// </summary>
+    public HashSet<string> FormOwnedAttributes { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     // Live result (filled in during/after the run).
     [ObservableProperty] private string _status = string.Empty;
@@ -95,6 +102,7 @@ public partial class BulkCreateRowViewModel : ObservableObject
         FirstName = FirstName, MiddleName = MiddleName, LastName = LastName, Initials = Initials,
         SamOverride = SamOverride, UpnSuffix = UpnSuffix, Email = Email, Upn = Upn, ManagerDn = ManagerDn,
         ProxyAddressesText = ProxyAddressesText,
+        FormOwnedAttributes = FormOwnedAttributes,
     };
 
     partial void OnFirstNameChanged(string value) => RefreshDerived();

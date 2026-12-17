@@ -120,10 +120,10 @@ public partial class EditPaneViewModel : ObservableObject
     public event Action? ObjectChanged;
 
     /// <summary>
-    /// Raised with (old DN, new DN) after this pane moves or renames a group, so the host can point the templates
-    /// and scenarios that use the group at where it is now.
+    /// Raised with (old DN, new DN, is a group) after this pane moves a user or group, so the host can point the
+    /// templates and scenarios that use it at where it is now. A rename does that itself, through its dialog.
     /// </summary>
-    public event Action<string, string>? GroupDnChanged;
+    public event Action<string, string, bool>? DnChanged;
 
     private readonly List<AdAttribute> _editableFields = new();
     private string? _pendingManagerDn; // null = unchanged, "" = clear, otherwise new DN
@@ -136,9 +136,16 @@ public partial class EditPaneViewModel : ObservableObject
 
     [ObservableProperty] private string _title = "No object selected";
     [ObservableProperty] private bool _hasObject;
-    [ObservableProperty] private bool _isUser;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRename))]
+    private bool _isUser;
     [ObservableProperty] private bool _isComputer;
-    [ObservableProperty] private bool _isGroup;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRename))]
+    private bool _isGroup;
+
+    /// <summary>Users and groups are renamed here; a computer is renamed on the machine itself, which updates AD.</summary>
+    public bool CanRename => IsUser || IsGroup;
     /// <summary>
     /// True while the pane is reading or writing. The view shows a moving bar with <see cref="BusyMessage"/>,
     /// disables the pane and shows a busy cursor. Cloud and Exchange calls take seconds; without this the
@@ -439,13 +446,14 @@ public partial class EditPaneViewModel : ObservableObject
 
             // Exchange tab: users only (mailbox actions are user-only), keyed by the same UPN.
             ShowExchangeTab = IsUser;
-            Exchange.SetTarget(type, _cloudUpn);
+            // The SID lets the tab find the mailbox while a renamed user's new UPN has not synced yet.
+            Exchange.SetTarget(type, _cloudUpn, _cloudSid);
 
             // Merge the user's Entra (cloud) group memberships into the Member Of tab (best-effort, when signed in).
             if (IsUser && _graph.IsSignedIn && !string.IsNullOrWhiteSpace(_cloudUpn))
             {
                 IsLoadingCloudGroups = true;
-                _ = LoadCloudMembershipsAsync(_cloudUpn!, token);
+                _ = LoadCloudMembershipsAsync(_cloudUpn!, _cloudSid, token);
             }
 
             // Classify the on-prem groups (Security/Distribution + scope) for the Member Of "Type" column (best-effort).
@@ -930,6 +938,12 @@ public partial class EditPaneViewModel : ObservableObject
                 SkipSteps(exchange.Count);
             }
             else
+            {
+                // Exchange knows the user by the cloud UPN, which lags a rename until the next sync.
+                var member = who.CloudUpn!;
+                if (_graph.IsSignedIn)
+                    try { member = (await CloudUserLookup.ResolveAsync(_graph, who.CloudSid, who.CloudUpn)).Upn ?? member; }
+                    catch (Exception ex) { AppLog.Instance.Warn($"Could not look {who.Title} up by SID; using {member}: {ex.Message}"); }
                 foreach (var (g, add) in exchange)
                 {
                     Step($"{Doing(add)} Exchange group {g.Name}");
@@ -937,11 +951,12 @@ public partial class EditPaneViewModel : ObservableObject
                     var hasSmtp = !string.IsNullOrWhiteSpace(g.Smtp);
                     try
                     {
-                        if (add) await _exchange.AddDistributionGroupMemberAsync(hasSmtp ? g.Smtp! : g.Dn, who.CloudUpn!);
-                        else await _exchange.RemoveDistributionGroupMemberAsync(hasSmtp ? g.Smtp! : g.Name, who.CloudUpn!);
+                        if (add) await _exchange.AddDistributionGroupMemberAsync(hasSmtp ? g.Smtp! : g.Dn, member);
+                        else await _exchange.RemoveDistributionGroupMemberAsync(hasSmtp ? g.Smtp! : g.Name, member);
                     }
                     catch (Exception ex) { errors.Add($"{Verb(add)} {g.Name} (Exchange): {ex.Message}"); }
                 }
+            }
         }
     }
 
@@ -1037,7 +1052,11 @@ public partial class EditPaneViewModel : ObservableObject
     private async Task<string?> ResolveCloudObjectIdAsync(WriteTarget who)
     {
         if (who.IsUser && !string.IsNullOrWhiteSpace(who.CloudUpn))
-            return (await _graph.GetUserByUpnAsync(who.CloudUpn))?.Id;
+        {
+            // By SID first: a renamed user's new UPN is unknown to Entra until the next sync.
+            var key = await CloudUserLookup.ResolveAsync(_graph, who.CloudSid, who.CloudUpn);
+            return key.Id ?? (await _graph.GetUserByUpnAsync(who.CloudUpn))?.Id;
+        }
         if (who.IsComputer && !string.IsNullOrWhiteSpace(who.ComputerName))
             return (await _graph.GetDevicesByComputerAsync(who.ComputerName, who.CloudSid)).FirstOrDefault()?.Id;
         return null;
@@ -1055,11 +1074,14 @@ public partial class EditPaneViewModel : ObservableObject
     /// <summary>Best-effort merge of the user's <b>cloud-only</b> Entra group memberships into the Member Of list
     /// (marked "Cloud"). Synced groups are deliberately excluded — they're already shown as their on-prem rows;
     /// listing their Entra twin too would conflate synced and cloud-only groups.</summary>
-    private async Task LoadCloudMembershipsAsync(string upn, int token)
+    private async Task LoadCloudMembershipsAsync(string upn, string? sid, int token)
     {
         try
         {
-            var groups = await _graph.GetUserGroupsByUpnAsync(upn);
+            // By SID first: a renamed user's new UPN is unknown to Entra until the next sync.
+            var key = await CloudUserLookup.ResolveAsync(_graph, sid, upn);
+            if (token != _loadToken) return;
+            var groups = await _graph.GetUserGroupsByUpnAsync(key.ForGraph ?? upn);
             if (token != _loadToken) return; // superseded (a reload of the same object counts)
             foreach (var g in groups.Where(g => !g.IsSynced))
             {
@@ -1256,7 +1278,7 @@ public partial class EditPaneViewModel : ObservableObject
         {
             var oldDn = _dn!;
             _dn = await _directory.MoveObjectAsync(oldDn, target); // DN changes after a move
-            if (IsGroup) GroupDnChanged?.Invoke(oldDn, _dn);
+            if (IsGroup || IsUser) DnChanged?.Invoke(oldDn, _dn, IsGroup);
             Location = DirectoryService.ParentDn(_dn);
             BusyMessage = "Refreshing…";
             if (HasUnsavedChanges()) await RefreshReadOnlyAsync();
@@ -1268,23 +1290,27 @@ public partial class EditPaneViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Rename… for the group open in this pane. The dialog writes some of the same names this pane edits, so
-    /// unsaved edits are dealt with first (Save / Discard / Cancel), and the group is read again afterwards.
+    /// Rename… for the user or group open in this pane. The dialog writes some of the same names this pane edits,
+    /// so unsaved edits are dealt with first (Save / Discard / Cancel), and the object is read again afterwards.
     /// </summary>
     [RelayCommand]
     private async Task RenameAsync()
     {
-        if (_dn is null || !IsGroup) return;
+        if (_dn is null || !CanRename) return;
         var hadEdits = HasUnsavedChanges();
         if (!await ConfirmLeaveAsync()) return;
 
         var oldDn = _dn;
-        var outcome = _dialogs.ShowRenameGroup(new GroupRenameSource(GroupRenameOrigin.OnPremDn, oldDn, Title));
+        var type = IsGroup ? AdObjectType.Group : AdObjectType.User;
+        // Each outcome reduces to the DN to read again: null means nothing was written.
+        string? newDn = IsGroup
+            ? _dialogs.ShowRenameGroup(new GroupRenameSource(GroupRenameOrigin.OnPremDn, oldDn, Title))?.Identity
+            : _dialogs.ShowRenameUser(new UserRenameSource(UserRenameOrigin.OnPremDn, oldDn, Title))?.Dn;
         // Read again when something was written, and also after a Discard that was followed by a cancelled
         // dialog: the operator chose to drop those edits, and leaving them on screen would undo that choice.
-        if (outcome is null && !hadEdits) return;
-        await LoadAsync(outcome?.Identity ?? oldDn, AdObjectType.Group);
-        if (outcome is not null) ObjectChanged?.Invoke();
+        if (newDn is null && !hadEdits) return;
+        await LoadAsync(newDn ?? oldDn, type);
+        if (newDn is not null) ObjectChanged?.Invoke();
     }
 
     [RelayCommand]

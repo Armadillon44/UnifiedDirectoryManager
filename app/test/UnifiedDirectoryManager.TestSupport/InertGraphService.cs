@@ -67,6 +67,14 @@ public class InertGraphService : IGraphService
     public virtual Task<CloudGroupNaming?> GetGroupNamingAsync(string groupId, CancellationToken cancellationToken = default) => throw Unused();
     public virtual Task<IReadOnlyList<CloudAddressOwner>> FindAddressOwnersAsync(string address, CancellationToken cancellationToken = default) => throw Unused();
     public virtual Task<IReadOnlyList<string>> FindGroupIdsByDisplayNameAsync(string displayName, CancellationToken cancellationToken = default) => throw Unused();
+    public virtual Task<CloudUserNaming?> GetUserNamingAsync(string idOrUpn, CancellationToken cancellationToken = default) => throw Unused();
+    /// <summary>
+    /// "No cloud user with that SID", rather than Unused: every user the edit pane opens is looked up by SID first
+    /// (CloudUserLookup), and finding none sends it on to the UPN lookups the suites already answer.
+    /// </summary>
+    public virtual Task<CloudUserNaming?> GetUserNamingByOnPremSidAsync(string onPremSid, CancellationToken cancellationToken = default) =>
+        Task.FromResult<CloudUserNaming?>(null);
+    public virtual Task<IReadOnlyList<string>> GetVerifiedDomainsAsync(CancellationToken cancellationToken = default) => throw Unused();
     public virtual Task AssignLicenseToUserAsync(string userId, Guid skuId, CancellationToken cancellationToken = default) => throw Unused();
     public virtual Task RemoveLicenseFromUserAsync(string userId, Guid skuId, CancellationToken cancellationToken = default) => throw Unused();
     public virtual Task<TemporaryAccessPassResult> CreateTemporaryAccessPassAsync(string userId, int lifetimeMinutes, bool isUsableOnce, CancellationToken cancellationToken = default) => throw Unused();

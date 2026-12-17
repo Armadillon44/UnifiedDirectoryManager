@@ -12,8 +12,9 @@ public sealed record GroupLinkSweep(bool Ran, int Saved, IReadOnlyList<string> M
 }
 
 /// <summary>
-/// Keeps the group references stored in templates and scenarios current, across every file in the two stores.
-/// The per-list logic is <see cref="GroupLinks"/>; this decides when it runs and saves what it changed.
+/// Keeps the directory references stored in templates and scenarios current, across every file in the two stores:
+/// on-prem groups (per-list logic in <see cref="GroupLinks"/>), a template's default manager, cloud group names,
+/// and scenario forwarding targets. This decides when each runs and saves what it changed.
 /// </summary>
 /// <remarks>
 /// Runs at three moments. After connecting to AD, to give older files their GUIDs while their DNs still resolve
@@ -21,7 +22,7 @@ public sealed record GroupLinkSweep(bool Ran, int Saved, IReadOnlyList<string> M
 /// or scenario editor closes, so a newly added group gets its GUID straight away. And after this app renames a
 /// group, through <see cref="RetargetGroupAsync"/>, which needs no lookup because it already knows both DNs.
 /// </remarks>
-public sealed class GroupReferenceMaintenance
+public sealed class ReferenceMaintenance
 {
     private readonly IDirectoryService _directory;
     private readonly ITemplateStore _templates;
@@ -30,7 +31,7 @@ public sealed class GroupReferenceMaintenance
     /// <summary>One pass at a time: two sweeps saving the same file would race.</summary>
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public GroupReferenceMaintenance(IDirectoryService directory, ITemplateStore templates, IScenarioStore scenarios)
+    public ReferenceMaintenance(IDirectoryService directory, ITemplateStore templates, IScenarioStore scenarios)
     {
         _directory = directory;
         _templates = templates;
@@ -52,10 +53,15 @@ public sealed class GroupReferenceMaintenance
 
             foreach (var template in _templates.LoadAll())
             {
-                if (template.GroupDns.Count == 0 && template.GroupGuids.Count == 0) continue;
-                var r = await GroupLinks.ResolveAsync(_directory, template.GroupDns, template.GroupGuids, cancellationToken);
-                missing.AddRange(r.Missing.Select(dn => $"Template “{template.Name}”: {NameResolver.RdnFallback(dn)} ({dn})"));
-                if (!r.Changed) continue;
+                var changed = false;
+                if (template.GroupDns.Count > 0 || template.GroupGuids.Count > 0)
+                {
+                    var r = await GroupLinks.ResolveAsync(_directory, template.GroupDns, template.GroupGuids, cancellationToken);
+                    missing.AddRange(r.Missing.Select(dn => $"Template “{template.Name}”: {NameResolver.RdnFallback(dn)} ({dn})"));
+                    changed = r.Changed;
+                }
+                changed |= await ResolveManagerAsync(template, missing, cancellationToken);
+                if (!changed) continue;
                 _templates.Save(template, template.Name);
                 saved++;
             }
@@ -75,8 +81,8 @@ public sealed class GroupReferenceMaintenance
                 saved++;
             }
 
-            if (saved > 0) AppLog.Instance.Info($"Group references: updated {saved} template(s)/scenario(s).");
-            foreach (var line in missing) AppLog.Instance.Warn("Group reference not found — " + line);
+            if (saved > 0) AppLog.Instance.Info($"Stored references: updated {saved} template(s)/scenario(s).");
+            foreach (var line in missing) AppLog.Instance.Warn("Stored reference not found — " + line);
             return new GroupLinkSweep(true, saved, missing);
         }
         catch (OperationCanceledException) { throw; }
@@ -84,6 +90,99 @@ public sealed class GroupReferenceMaintenance
         {
             AppLog.Instance.Warn("Could not update the group references in templates and scenarios: " + ex.Message);
             return GroupLinkSweep.Skipped;
+        }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>
+    /// A template's default manager, kept by GUID the way its groups are: followed to its new DN after a rename
+    /// or move, reported when it has been deleted, and given its GUID on the first pass. True when it changed.
+    /// </summary>
+    private async Task<bool> ResolveManagerAsync(UserTemplate template, List<string> missing, CancellationToken ct)
+    {
+        if (!template.AttributeDefaults.TryGetValue("manager", out var dn) || string.IsNullOrWhiteSpace(dn))
+        {
+            if (template.ManagerGuid is null) return false;
+            template.ManagerGuid = null; // nothing left for it to identify
+            return true;
+        }
+        string Line() => $"Template “{template.Name}”: manager {NameResolver.RdnFallback(dn)} ({dn})";
+        if (!string.IsNullOrWhiteSpace(template.ManagerGuid))
+        {
+            // GUID only, as for groups: whoever now holds the old DN is a different person.
+            var now = await _directory.FindDnByGuidAsync(template.ManagerGuid, ct);
+            if (now is null) { missing.Add(Line()); return false; }
+            if (string.Equals(now, dn, StringComparison.Ordinal)) return false;
+            template.AttributeDefaults["manager"] = now;
+            return true;
+        }
+        var learnt = await _directory.GetObjectGuidAsync(dn, ct);
+        if (learnt is null) { missing.Add(Line()); return false; }
+        template.ManagerGuid = learnt;
+        return true;
+    }
+
+    /// <summary>
+    /// After this app moves a user or a group: finds its GUID and points the templates and scenarios that use it at
+    /// the new DN. A reference that carries the GUID would be found anyway, but one written before GUIDs were stored
+    /// names only the old DN, and after the move nothing else could find it. Never throws: the move succeeded.
+    /// </summary>
+    public async Task RetargetMovedAsync(string oldDn, string newDn, bool isGroup)
+    {
+        try
+        {
+            var guid = await _directory.GetObjectGuidAsync(newDn);
+            if (guid is null) return;
+            if (isGroup) await RetargetGroupAsync(guid, oldDn, newDn);
+            else await RetargetUserAsync(guid, oldDn, newDn, oldPrimary: null, newPrimary: null, newDisplayName: string.Empty);
+        }
+        catch (Exception ex) { AppLog.Instance.Warn($"Could not update templates and scenarios for {newDn}: {ex.Message}"); }
+    }
+
+    /// <summary>
+    /// After this app renames or moves a user: points every template that has the user as its default manager at
+    /// the new DN, and, when the primary address changed, every scenario that forwards mail to the user at the new
+    /// address. Returns how many files were rewritten.
+    /// </summary>
+    /// <param name="newPrimary">The primary address after the rename; null when it did not change.</param>
+    public async Task<int> RetargetUserAsync(string userGuid, string oldDn, string newDn,
+        string? oldPrimary, string? newPrimary, string newDisplayName)
+    {
+        await _gate.WaitAsync(); // asynchronously, for the reason given on RetargetGroupAsync
+        try
+        {
+            var saved = 0;
+            if (!string.Equals(oldDn, newDn, StringComparison.Ordinal))
+                foreach (var template in _templates.LoadAll())
+                {
+                    if (!template.AttributeDefaults.TryGetValue("manager", out var dn)
+                        || !string.Equals(dn, oldDn, StringComparison.OrdinalIgnoreCase)) continue;
+                    // A different person at the old DN (a stale entry from before the GUID) is not this user.
+                    if (template.ManagerGuid is { } g && !string.Equals(g, userGuid, StringComparison.OrdinalIgnoreCase)) continue;
+                    template.AttributeDefaults["manager"] = newDn;
+                    template.ManagerGuid = userGuid;
+                    _templates.Save(template, template.Name);
+                    saved++;
+                }
+
+            if (!string.IsNullOrWhiteSpace(oldPrimary))
+                foreach (var scenario in _scenarios.LoadAll())
+                {
+                    var changed = false;
+                    foreach (var fwd in scenario.Steps.Select(s => s.ForwardingTarget).OfType<ForwardingTargetRef>())
+                    {
+                        if (!string.Equals(fwd.Identity, oldPrimary, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!string.IsNullOrWhiteSpace(newPrimary)) fwd.Identity = newPrimary;
+                        fwd.Name = newDisplayName;
+                        changed = true;
+                    }
+                    if (!changed) continue;
+                    _scenarios.Save(scenario, scenario.Name);
+                    saved++;
+                }
+
+            if (saved > 0) AppLog.Instance.Info($"Pointed {saved} template(s)/scenario(s) at the renamed user {newDn}.");
+            return saved;
         }
         finally { _gate.Release(); }
     }
