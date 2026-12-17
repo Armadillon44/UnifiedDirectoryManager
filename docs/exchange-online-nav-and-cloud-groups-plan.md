@@ -1,6 +1,6 @@
 # Exchange Online navigation + cloud group creation
 
-Status: **feature work COMPLETE — commits 1-7 all done and live-tested against the tenant. Remaining: the Wiki, then ship 2.3.0.** All decisions locked, with the D5 corrections in G11. Branch `release/2.3.0` (new
+Status: **shipped in 2.3.0** (tag `v2.3.0`, 2026-08-28). Feature work was complete and live-tested against the tenant before the release. All decisions locked, with the D5 corrections in G11. Branch `release/2.3.0` (new
 features → minor bump), branched from `master` at v2.2.0. See the sequencing section at the bottom for what
 has landed; update it as commits land rather than leaving this line to go stale.
 

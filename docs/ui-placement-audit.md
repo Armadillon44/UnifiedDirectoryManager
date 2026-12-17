@@ -1,7 +1,9 @@
 # Where the app's functions live — a placement audit
 
 Status: **DONE — every finding (P1–P9) and the feature (T1). All three rules hold and are enforced by
-tests. Shipping as 2.3.3.**
+tests. Shipping as 2.3.3.** Later additions follow the same rules: **Rename…** (users and groups, on master
+for 2.3.10) sits beside Move to OU… in the Action menu and on the right-click menu, with a button in the edit
+pane and an optional toolbar item (`rename`); `test-ui-placement` still holds.
 
 Measured against `master` at **`8a2dc29`**. Everything below was derived from the XAML and
 `MainViewModel.cs` rather than from memory, and the method is in
@@ -376,7 +378,7 @@ Action  New ▸ User… · Bulk Create Users… · Group… · OU…        (AD 
         Enable / Disable / Unlock Account(s) · Reset Password…  (AD view)
         Enable / Disable Account(s) · Revoke Sessions           (cloud view)
         Copy User… · Copy Groups to User… · Save as Template…
-        Add to Groups… · Move to OU… · Bulk Edit…
+        Add to Groups… · Move to OU… · Rename… · Bulk Edit…        (Rename… added for 2.3.10)
         Export Group Members to CSV… · Append Group Members to CSV…
         Run Scenario ▸
         Delete Selected…

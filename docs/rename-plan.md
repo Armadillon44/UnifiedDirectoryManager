@@ -19,14 +19,20 @@ Built for users (2026-12-17):
   after an in-app rename or move (template managers; scenario forwarding targets when the address changes).
   `GroupReferenceMaintenance` became `ReferenceMaintenance`.
 - The address checks recognise the user's own cloud copy (by the Entra ID the SID lookup returns), as for groups.
-- Tests: `app/build/test-user-rename.ps1`, in CI.
+- Tests: `app/build/test-user-rename.ps1` (143 checks) and `app/build/test-user-forms.ps1` (52), in CI.
+  Mutation-checked: all 94 planted bugs in the user rename and the shared forms are caught by the check named
+  for each (the recipe is on the wiki's Building and Releasing page).
+- 2026-12-17, after the first user build: the logon name and the email address became **separate options**
+  at the user's request (commit `03b576c`). See D2 below.
+
+Commits: `2d2a7f9` (groups), `e04a8d1` (users and the shared form fields), `03b576c` (address on its own).
 
 Built for groups (2026-11-16):
 
 - `GroupRenameService` (routing, checks, writes, read-back) and `GroupNaming` (rules, address suggestion,
   `proxyAddresses` planning); the Rename Group dialog (`RenameGroupViewModel` / `RenameGroupWindow`).
-- Entry points: Action ▸ Rename Group…, the list's right-click, the edit pane's Rename… button, the toolbar
-  catalogue, and a Rename… button on a cloud group's properties (Entra list and Exchange list).
+- Entry points: Action ▸ Rename Group… (now Action ▸ Rename…, shared with users), the list's right-click, the
+  edit pane's Rename… button, the toolbar catalogue, and a Rename… button on a cloud group's properties (Entra list and Exchange list).
 - `IDirectoryService.RenameObjectAsync`, `GetObjectGuidAsync`, `FindDnByGuidAsync`, `FindDnBySidAsync`,
   `FindAddressOwnersAsync`; Graph `GetGroupNamingAsync`, `FindAddressOwnersAsync`,
   `FindGroupIdsByDisplayNameAsync`; Exchange host ops `get-dl-naming`, `rename-dl`, `set-unified-primary`,
@@ -44,7 +50,7 @@ Built for groups (2026-11-16):
 - Fixed: a cloud distribution list opened from Entra > Groups offered edits Graph always refuses.
 - The cloud pane's Rename… is hidden on an on-prem object's Cloud tab (`AllowRename = false`): the group there is
   the synced copy of the one open in the pane, whose own Rename… refreshes that pane.
-- Tests: `app/build/test-group-rename.ps1`, in CI.
+- Tests: `app/build/test-group-rename.ps1` (184 checks), in CI. Mutation-checked: 58 of 58.
 
 Graph has no contact-read permission in this app (`OrgContact.Read.All` is not requested), so mail contacts
 are checked through Exchange when it is connected; the Graph contact lookup is allowed to be refused.
@@ -215,6 +221,20 @@ Verified in the 2.3.9 sources.
 | G4 | No 20-character cap on a user's `sAMAccountName` | `UserAttributeBuilder.SanitizeSam` (`UserAttributeBuilder.cs:198`) strips characters but never shortens | New User, Copy User and Bulk Create can already produce "christopher.vanderberg" (22). A rename built on the same rules would too. |
 | G5 | The wrong escaping helper is close at hand | `EscapeRdn` (`DirectoryService.cs:1563`) is for ADSI's `Children.Add` and adds the ADsPath `\/` escape. A raw LDAP modify-DN needs `EscapeDnValue` (`:1557`). Neither escapes a leading or trailing space. | Use `EscapeDnValue`; trim names (or refuse leading and trailing spaces) |
 
+**Where the gaps stand (2026-12-17):**
+
+- **G1 closed:** groups and users can be renamed.
+- **G2 closed:** every stored reference to an on-prem object is GUID-backed: a template's and a scenario
+  step's groups, and a template's default manager. Scenario forwarding targets, which are addresses, are
+  rewritten when this app changes the address.
+- **G3 closed for the edit pane only.** `CloudUserLookup` (SID first, then UPN) serves the Cloud tab, the
+  Exchange tab, cloud groups on Member Of, and the pane's cloud and Exchange group changes. The scenario runner,
+  Copy Groups, New Cloud Group and the main window's cloud lookups still go by UPN; they run after a sync in
+  practice, so this was left.
+- **G4 open for creation.** Rename refuses a user logon name over 20 characters; New User, Copy User and Bulk
+  Create still derive one without a cap, so a long first.last name fails only when the DC refuses it.
+- **G5 closed:** `DirectoryService.BuildRenamedDn` uses `EscapeDnValue` and trims the name.
+
 `CloudProvisioningService.cs:59` and `:89` also call `GetUserByUpnAsync`, but for a brand-new user under the
 UPN it was just created with, so a rename does not affect them.
 
@@ -233,6 +253,13 @@ UPN it was just created with, so a rename does not affect them.
 ---
 
 ## Design, assuming the recommended answers
+
+*This is the design as researched, before building. Where the build differs, the Built lists and locked
+tables at the top are authoritative. Notably: there is no F2 shortcut; the object is read when the dialog
+opens and not re-read for a changed `uSNChanged` before writing; write rights are not pre-checked through
+`allowedAttributesEffective` (a refusal arrives from the DC, atomically); and Sync now is a button that starts
+a delta sync without waiting to verify the cloud. The logon name and the email address are separate options
+rather than one switch.*
 
 ### Where it lives
 
@@ -320,6 +347,9 @@ plausible failures (a name clash in the OU, a missing right) are both checked in
 
 ## Sequencing
 
+*Done between 2026-11-16 and 2026-12-17, in a different order (groups first), except as noted under the
+gaps above.*
+
 1. **Groundwork, worth having on its own:** SID-first correlation for users, falling back to the UPN (G3),
    wired into the Cloud tab, the Exchange tab (identity becomes the cloud user's current UPN), cloud groups
    on Member Of and scenarios; the 20-character cap (G4) with a message in New User, Copy User and Bulk
@@ -337,6 +367,8 @@ named check.
 ---
 
 ## Risks to validate (no DC or tenant was available)
+
+Still open: nothing below has been checked against the real environment yet.
 
 - Whether `SynchronizeUpnForManagedUsers` is enabled in the tenant.
 - Whether `mailNickname` is populated on-prem. `AttributeCatalog` lists it, but the schema may not carry it.

@@ -74,8 +74,9 @@ an Entra app registration — a **Mobile & desktop** platform with the redirect 
 The app requests these delegated permissions:
 
 - `User.ReadWrite.All` — read, edit, enable/disable and revoke sessions for cloud users
-- `Group.ReadWrite.All` — read and edit cloud groups and their membership
-- `Organization.Read.All` — licence (SKU) information
+- `Group.ReadWrite.All` — read and edit cloud groups and their membership, and rename them
+- `Organization.Read.All` — licence (SKU) information, and the tenant's verified domains (checked when a
+  rename changes a synced user's UPN to another domain)
 - `Device.Read.All` — the Devices list
 - `UserAuthenticationMethod.ReadWrite.All` — issue a Temporary Access Pass
 
@@ -158,7 +159,8 @@ Right-clicking the on-prem list offers **Properties…**, **Enable / Disable / U
 ### The edit pane (on-prem objects)
 
 The header carries **Save**, **Reload**, and for users **Enable**, **Disable**, **Reset Password…**
-and **Unlock**. Tabs adapt to the object:
+and **Unlock**; users and groups also have **Rename…** *(2.3.10)*, described under
+[Renaming users](#renaming-users) and [Groups](#groups-create-rename-modify-delete). Tabs adapt to the object:
 
 - **Users:** General, Account, Address, Organization (with a **Manager** picker), Email (`mail` +
   proxy addresses), Member Of, Attribute Editor, plus **Cloud** and **ExOL**. The Account tab shows a
@@ -172,7 +174,7 @@ The **General** tab also shows the object's **Location (OU)** with a **Move…**
 
 **Cloud** is offered on every user, group and computer, and **ExOL** on every user — the tab being
 there says nothing about whether a cloud counterpart exists. The **Cloud** tab has a **Look up in
-Entra ID** button and then shows the *same* cloud detail pane the Entra section shows, so the on-prem
+Entra ID** button (a user is found by SID first, then UPN, *2.3.10*) and then shows the *same* cloud detail pane the Entra section shows, so the on-prem
 and cloud views of one person cannot drift apart. The **ExOL** tab is the mailbox actions control
 described under *Exchange Online* below. Neither fetches automatically — the first cloud or Exchange
 call of a session is slow enough that it has to be asked for, so it is the lookup, not the tab, that

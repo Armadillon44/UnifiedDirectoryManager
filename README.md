@@ -8,6 +8,27 @@ the things ADUC never had: reusable **new-user templates**, GUI **advanced searc
 Built with **WPF on .NET 10**. Ships as a **self-contained, single-file `.exe`** for **win-x64** and
 **win-arm64** — no .NET install required on the target machine (Windows 10 / 11).
 
+> **On master, not yet released (to be 2.3.10) — rename users and groups, and every user form has the same
+> fields.**
+>
+> **Rename…** works on users and on every kind of group, from the Action menu, the right-click menu, the
+> edit pane and the cloud panes. A group is renamed through whichever service owns it: AD for an on-prem or
+> synced group, Graph for an Entra security or Microsoft 365 group (and its Team), Exchange Online for a
+> distribution list. A user is renamed in AD, synced or not; the names change on their own, and the logon
+> name and the email address are separate options, each usable alone. Changing an address keeps the old one
+> as an alias by default, and aliases made from the old name get a new-name twin. Everything is checked for
+> clashes in AD, Microsoft 365 and Exchange first, and **Sync now** is offered afterwards. Templates and
+> scenarios now find groups, and a template its default manager, by GUID, so renames and moves made here or
+> in ADUC no longer break them.
+>
+> New User, Copy User, a Bulk Create row and the template editor now show the same details (title,
+> department, company, office, telephone, description, address and country, plus any other attribute).
+> New User shows them with a template too, prefilled and editable. Fixed on the way: Bulk Create's
+> **Add user…** dropped the details typed into it, New User's **Other attributes** picker could not set an
+> attribute, and a distribution list opened from Entra ID offered edits Graph always refuses.
+>
+> Not yet tried against a live domain controller or tenant.
+>
 > **v2.3.9 — group changes wait for Save, and you can see when it is working.**
 >
 > Adding or removing groups, members or direct reports in the properties pane no longer writes at once

@@ -1,6 +1,7 @@
 # Batch add members by pasting a list
 
-Status: **agreed, not started.** Branch: to follow `release/2.3.0`.
+Status: **shipped in 2.3.0** (tag `v2.3.0`, 2026-08-28; the four "Paste members" steps and their review fixes,
+ending `7fd4ef1`). Originally planned to follow `release/2.3.0`.
 
 Add members to a group of **any** kind by pasting a list of people, resolving each line to a real directory
 principal, and letting the operator settle anything ambiguous before a single confirmed write.

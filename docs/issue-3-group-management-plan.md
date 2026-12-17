@@ -1,6 +1,7 @@
 # Issue #3 — Create, delete, and modify groups
 
-Status: **planned, not started.** Target branch `release/2.2.0` (new features → minor bump).
+Status: **shipped in 2.2.0** (tag `v2.2.0`, 2026-07-29; merged as `df7475f`; issue #3 closed). Group **rename**
+came later, for 2.3.10: see [rename-plan.md](rename-plan.md). Originally planned for branch `release/2.2.0`.
 
 [GitHub issue #3](https://github.com/Armadillon44/UnifiedDirectoryManager/issues/3):
 
