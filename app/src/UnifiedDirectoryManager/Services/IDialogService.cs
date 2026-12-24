@@ -4,7 +4,7 @@ using UnifiedDirectoryManager.ViewModels;
 namespace UnifiedDirectoryManager.Services;
 
 /// <summary>The answer to "you have unsaved changes": keep them by saving, throw them away, or go back.</summary>
-public enum UnsavedChoice { Save, Discard, Cancel }
+public enum UnsavedChoice { Save, SaveWithLog, Discard, Cancel }
 
 /// <summary>
 /// Opens the app's dialogs/windows on behalf of view models, keeping window creation out of the VMs.
@@ -69,7 +69,17 @@ public interface IDialogService
     bool Confirm(string title, string heading, IEnumerable<string> lines);
 
     /// <summary>
-    /// Asks what to do with unsaved changes before they would be lost: save them, discard them, or stay.
+    /// The confirmation before changes are saved: <see cref="Confirm"/> with a "Save a log of these changes"
+    /// checkbox, which starts unticked. Null when cancelled; otherwise whether a log was asked for.
+    /// </summary>
+    bool? ConfirmSave(string title, string heading, IEnumerable<string> lines);
+
+    /// <summary>Where operation logs go by default: the folder set in Settings, or the standard one.</summary>
+    string OperationLogFolder { get; }
+
+    /// <summary>
+    /// Asks what to do with unsaved changes before they would be lost: save them (with a log of the changes, if
+    /// its checkbox was ticked), discard them, or stay.
     /// </summary>
     /// <param name="lines">The pending changes, as the Save confirmation would list them.</param>
     UnsavedChoice AskUnsavedChanges(string title, string heading, IEnumerable<string> lines);

@@ -125,7 +125,16 @@ public partial class EditPaneViewModel : ObservableObject
     /// </summary>
     public event Action<string, string, bool>? DnChanged;
 
+    /// <summary>Raised with the file's path after a save wrote the log it was asked for.</summary>
+    public event Action<string>? ChangeLogSaved;
+
     private readonly List<AdAttribute> _editableFields = new();
+
+    /// <summary>
+    /// Every attribute's values as loaded, for a change log's "before". Copied, because editing a multi-valued
+    /// attribute replaces its values in place and the originals would be gone by the time it is saved.
+    /// </summary>
+    private Dictionary<string, IReadOnlyList<string>> _loadedValues = new(StringComparer.OrdinalIgnoreCase);
     private string? _pendingManagerDn; // null = unchanged, "" = clear, otherwise new DN
     private string? _pendingManagedByDn; // groups: null = unchanged, "" = clear, otherwise new DN
 
@@ -270,6 +279,7 @@ public partial class EditPaneViewModel : ObservableObject
         DirectReports.Clear();
         AllAttributes.Clear();
         _editableFields.Clear();
+        _loadedValues.Clear();
         _pendingManagerDn = null;
         _pendingManagedByDn = null;
         ManagedByDisplay = "(none)";
@@ -318,6 +328,7 @@ public partial class EditPaneViewModel : ObservableObject
             General.Clear(); Account.Clear(); Address.Clear(); Organization.Clear(); Email.Clear();
             ProxyAddresses.Clear(); MemberOf.Clear(); Members.Clear(); DirectReports.Clear(); AllAttributes.Clear();
             _editableFields.Clear(); _pendingManagerDn = null; _pendingManagedByDn = null;
+            _loadedValues = map.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value.RawValues.ToList(), StringComparer.OrdinalIgnoreCase);
 
             var (general, account, address, org, email) = FieldLayout(type);
             Populate(General, general, map);
@@ -517,6 +528,9 @@ public partial class EditPaneViewModel : ObservableObject
     /// Show the confirmation. False only when the operator has just been shown the same list and chose Save
     /// in the unsaved-changes prompt — asking twice in a row for one decision is noise.
     /// </param>
+    /// <param name="wantsLog">
+    /// The operator already asked for a log, in the unsaved-changes prompt. Otherwise the confirmation asks.
+    /// </param>
     /// <returns>True when everything pending was written.</returns>
     /// <remarks>
     /// <para>
@@ -530,13 +544,16 @@ public partial class EditPaneViewModel : ObservableObject
     /// failure is reported rather than stopping the rest — the same as when they were written immediately.
     /// </para>
     /// </remarks>
-    private async Task<bool> SaveCoreAsync(bool askFirst)
+    private async Task<bool> SaveCoreAsync(bool askFirst, bool wantsLog = false)
     {
         if (CaptureTarget() is not { } who) return false;
 
         var attributeChanges = BuildAttributeChanges(explainRefusal: true);
         if (attributeChanges is null) return false; // refused, and the reason already shown
 
+        // Described here for a log, with the rest of what is captured up front: the values being replaced belong to
+        // whatever object is loaded, and are gone after the reload.
+        var edits = attributeChanges.Select(DescribeForLog).ToList();
         var plan = PlanMembershipChanges();
         var membershipLines = DescribeMembershipChanges(plan);
         if (attributeChanges.Count == 0 && membershipLines.Count == 0)
@@ -548,22 +565,32 @@ public partial class EditPaneViewModel : ObservableObject
         if (askFirst)
         {
             var lines = attributeChanges.Select(c => c.Describe()).Concat(membershipLines).Concat(MembershipNotes(plan));
-            if (!_dialogs.Confirm("Confirm changes",
-                    $"Apply {attributeChanges.Count + membershipLines.Count} change(s) to “{who.Title}”?", lines))
+            if (_dialogs.ConfirmSave(SaveTitle,
+                    $"Apply {attributeChanges.Count + membershipLines.Count} change(s) to “{who.Title}”?", lines) is not { } logAsked)
                 return false;
+            wantsLog = logAsked;
         }
 
-        var writing = WriteAsync(who, attributeChanges, plan);
+        string? logPath = null;
+        if (wantsLog && !ChangeLog.ChoosePath(_dialogs, SaveTitle, who.Title, out logPath)) return false;
+
+        var writing = WriteAsync(who, attributeChanges, plan, logPath, edits);
         _saving = writing;
         return await writing;
     }
+
+    private const string SaveTitle = "Confirm changes";
 
     /// <summary>
     /// The writing half of a save, once the operator has confirmed it. The busy message names each change as it
     /// goes, with a count when there is more than one.
     /// </summary>
-    private async Task<bool> WriteAsync(WriteTarget who, List<PendingChange> attributeChanges, MembershipPlan plan)
+    /// <param name="logPath">Where to write a log of the save, or null for none.</param>
+    /// <param name="edits">The property changes as the log describes them. Unused without a log.</param>
+    private async Task<bool> WriteAsync(WriteTarget who, List<PendingChange> attributeChanges, MembershipPlan plan,
+        string? logPath, IReadOnlyList<PropertyEdit> edits)
     {
+        var log = logPath is null ? null : new ChangeLog($"{who.Title} ({who.Kind})", who.Dn);
         _stepIndex = 0;
         _stepCount = (attributeChanges.Count > 0 ? 1 : 0)
                      + plan.Groups.Count
@@ -577,14 +604,30 @@ public partial class EditPaneViewModel : ObservableObject
             if (attributeChanges.Count > 0)
             {
                 Step("Saving properties");
+                log?.Section("Properties");
                 try { await _directory.ApplyChangesAsync(who.Dn, attributeChanges); }
-                catch (Exception ex) { _onError(DirectoryService.Friendly(ex)); return false; }
+                catch (Exception ex)
+                {
+                    if (log is not null)
+                    {
+                        log.Fail(edits, DirectoryService.Friendly(ex));
+                        var skipped = DescribeMembershipChanges(plan);
+                        if (skipped.Count > 0) log.Section("Memberships");
+                        foreach (var line in skipped) log.Skip(line);
+                        WriteLog(log, logPath!, who, plan);
+                    }
+                    _onError(DirectoryService.Friendly(ex));
+                    return false;
+                }
+                foreach (var edit in edits) log?.Done(edit);
             }
 
             var errors = new List<string>();
-            await ApplyGroupChangesAsync(who, plan, errors);
-            await ApplyMemberChangesAsync(who, plan, errors);
-            await ApplyDirectReportChangesAsync(who, plan, errors);
+            await ApplyGroupChangesAsync(who, plan, errors, log);
+            await ApplyMemberChangesAsync(who, plan, errors, log);
+            await ApplyDirectReportChangesAsync(who, plan, errors, log);
+            // Before the reload: the record is of what was written, and must not depend on reading it back.
+            if (log is not null) WriteLog(log, logPath!, who, plan);
 
             await ReloadAsync();
             ObjectChanged?.Invoke();
@@ -593,6 +636,59 @@ public partial class EditPaneViewModel : ObservableObject
             return errors.Count == 0;
         }
         finally { IsBusy = false; }
+    }
+
+    /// <summary>Writes the finished log and says so, or says why it could not be written. Never fails the save.</summary>
+    private void WriteLog(ChangeLog log, string path, WriteTarget who, MembershipPlan plan)
+    {
+        var cloud = plan.Groups.Any(x => x.Group.IsCloud) ? _graph.SignedInAccount : null;
+        var problem = ChangeLog.TryWrite(path, log.Build(_directory.Current?.Username ?? "(unknown)", cloud, DateTime.Now));
+        if (problem is null) ChangeLogSaved?.Invoke(path);
+        else _dialogs.Alert("Change log", ChangeLog.WriteFailedMessage(path, problem));
+    }
+
+    /// <summary>
+    /// A property change as the log records it: the friendly name, the attribute, and its values before and after,
+    /// with the stored forms nobody can read (dates, group types, distinguished names) spelled out.
+    /// </summary>
+    private PropertyEdit DescribeForLog(PendingChange change)
+    {
+        static PropertyEdit Switch(string label, bool on) =>
+            new(label, null, new[] { on ? "off" : "on" }, new[] { on ? "on" : "off" });
+
+        switch (change.Op)
+        {
+            case ChangeOp.Protect or ChangeOp.Unprotect:
+                return Switch("Protect from accidental deletion", change.Op == ChangeOp.Protect);
+            case ChangeOp.SetPasswordNeverExpires or ChangeOp.UnsetPasswordNeverExpires:
+                return Switch("Password never expires", change.Op == ChangeOp.SetPasswordNeverExpires);
+            case ChangeOp.SetCannotChangePassword or ChangeOp.UnsetCannotChangePassword:
+                return Switch("User cannot change password", change.Op == ChangeOp.SetCannotChangePassword);
+        }
+
+        var ldap = change.LdapName;
+        var before = _loadedValues.TryGetValue(ldap, out var loaded) ? loaded : Array.Empty<string>();
+        var after = change.Op == ChangeOp.Clear ? new List<string>() : change.Values;
+        // No stored expiry and a stored "never" are the same thing to the account.
+        if (ldap.Equals("accountExpires", StringComparison.OrdinalIgnoreCase) && before.Count == 0) before = new[] { "0" };
+        return new PropertyEdit(AttributeCatalog.Friendly(ldap), ldap,
+            before.Where(v => !string.IsNullOrEmpty(v)).Select(v => Readable(ldap, v)).ToList(),
+            after.Where(v => !string.IsNullOrEmpty(v)).Select(v => Readable(ldap, v)).ToList());
+    }
+
+    private static string Readable(string ldapName, string value)
+    {
+        if (ldapName.Equals("accountExpires", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!long.TryParse(value, out var ticks)) return value;
+            if (ticks is 0 or long.MaxValue) return "Never";
+            try { return DateTime.FromFileTimeUtc(ticks).ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture); }
+            catch (ArgumentOutOfRangeException) { return value; }
+        }
+        if (ldapName.Equals("groupType", StringComparison.OrdinalIgnoreCase) && GroupTypeClassifier.Describe(value) is { Length: > 0 } type)
+            return type;
+        // Name first, then the DN: the name is what a person reads, the DN is what puts it back.
+        return AttributeCatalog.Meta(ldapName).IsDnValued ? $"{NameResolver.RdnFallback(value)}  —  {value}" : value;
     }
 
     /// <summary>Moves the busy message on to a save's next change: "Removing from cloud group Sales… (2 of 5)".</summary>
@@ -636,6 +732,8 @@ public partial class EditPaneViewModel : ObservableObject
         {
             case UnsavedChoice.Save:
                 return await SaveCoreAsync(askFirst: false);
+            case UnsavedChoice.SaveWithLog:
+                return await SaveCoreAsync(askFirst: false, wantsLog: true);
             case UnsavedChoice.Discard:
                 Clear();
                 return true;
@@ -882,10 +980,18 @@ public partial class EditPaneViewModel : ObservableObject
     /// group goes through the service that owns it: LDAP on-prem, Graph for Entra groups, the Exchange module
     /// for distribution lists and mail-enabled security groups, which Graph cannot change.
     /// </summary>
-    private async Task ApplyGroupChangesAsync(WriteTarget who, MembershipPlan plan, List<string> errors)
+    private async Task ApplyGroupChangesAsync(WriteTarget who, MembershipPlan plan, List<string> errors, ChangeLog? log)
     {
         static string Verb(bool add) => add ? "Add to" : "Remove from";
         static string Doing(bool add) => add ? "Adding to" : "Removing from";
+        // For the log: the group by name and where it lives, then by whatever would find it again.
+        static string InLog(GroupMembership g) => $"group {g.Name} ({g.Source})";
+        static string Address(GroupMembership g) =>
+            g.IsExchange && !string.IsNullOrWhiteSpace(g.Smtp) ? g.Smtp! : g.IsCloud && !g.IsExchange ? $"Object ID {g.Dn}" : g.Dn;
+        void Logged(GroupMembership g, bool add) => log?.Done($"{(add ? "Added to" : "Removed from")} {InLog(g)}", Address(g));
+        void Refused(GroupMembership g, bool add, string reason) => log?.Fail($"{Verb(add)} {InLog(g)}", reason, Address(g));
+
+        if (plan.Groups.Count > 0) log?.Section("Group memberships");
 
         foreach (var (g, add) in plan.Groups.Where(x => !x.Group.IsCloud))
         {
@@ -894,8 +1000,13 @@ public partial class EditPaneViewModel : ObservableObject
             {
                 var change = new PendingChange { Op = add ? ChangeOp.AddToGroups : ChangeOp.RemoveFromGroups, Values = { g.Dn } };
                 await _directory.ApplyChangesAsync(who.Dn, new[] { change });
+                Logged(g, add);
             }
-            catch (Exception ex) { errors.Add($"{Verb(add)} {g.Name}: {DirectoryService.Friendly(ex)}"); }
+            catch (Exception ex)
+            {
+                errors.Add($"{Verb(add)} {g.Name}: {DirectoryService.Friendly(ex)}");
+                Refused(g, add, DirectoryService.Friendly(ex));
+            }
         }
 
         var cloud = plan.Groups.Where(x => x.Group.IsCloud && !x.Group.IsExchange).ToList();
@@ -904,18 +1015,20 @@ public partial class EditPaneViewModel : ObservableObject
             // "No Entra twin" and "the lookup failed" are different facts and must not share a message:
             // blaming sync for a throttled request sends the operator to the wrong place.
             string? cloudId = null;
-            var lookupFailed = false;
+            string? lookupError = null;
             BusyMessage = $"Looking up “{who.Title}” in Entra ID…";
             try { cloudId = await ResolveCloudObjectIdAsync(who); }
             catch (Exception ex)
             {
-                lookupFailed = true;
-                errors.Add("Couldn't check Entra ID for this object, so its cloud group changes were NOT made: " + GraphErrors.Friendly(ex));
+                lookupError = "Couldn't check Entra ID for this object, so its cloud group changes were NOT made: " + GraphErrors.Friendly(ex);
             }
-            if (!lookupFailed && cloudId is null)
-                errors.Add("Couldn't find this object in Entra ID (it may not be synced yet), so its cloud group changes were NOT made.");
             if (cloudId is null)
+            {
+                lookupError ??= "Couldn't find this object in Entra ID (it may not be synced yet), so its cloud group changes were NOT made.";
+                errors.Add(lookupError);
+                foreach (var (g, add) in cloud) Refused(g, add, lookupError);
                 SkipSteps(cloud.Count);
+            }
             else
                 foreach (var (g, add) in cloud)
                 {
@@ -924,8 +1037,13 @@ public partial class EditPaneViewModel : ObservableObject
                     {
                         if (add) await _graph.AddMemberToGroupAsync(g.Dn, cloudId);
                         else await _graph.RemoveMemberFromGroupAsync(g.Dn, cloudId);
+                        Logged(g, add);
                     }
-                    catch (Exception ex) { errors.Add($"{Verb(add)} {g.Name}: {GraphErrors.Friendly(ex)}"); }
+                    catch (Exception ex)
+                    {
+                        errors.Add($"{Verb(add)} {g.Name}: {GraphErrors.Friendly(ex)}");
+                        Refused(g, add, GraphErrors.Friendly(ex));
+                    }
                 }
         }
 
@@ -934,7 +1052,9 @@ public partial class EditPaneViewModel : ObservableObject
         {
             if (string.IsNullOrWhiteSpace(who.CloudUpn))
             {
-                errors.Add("No mailbox identity for this object, so its Exchange distribution group changes were NOT made.");
+                const string noMailbox = "No mailbox identity for this object, so its Exchange distribution group changes were NOT made.";
+                errors.Add(noMailbox);
+                foreach (var (g, add) in exchange) Refused(g, add, noMailbox);
                 SkipSteps(exchange.Count);
             }
             else
@@ -953,30 +1073,57 @@ public partial class EditPaneViewModel : ObservableObject
                     {
                         if (add) await _exchange.AddDistributionGroupMemberAsync(hasSmtp ? g.Smtp! : g.Dn, member);
                         else await _exchange.RemoveDistributionGroupMemberAsync(hasSmtp ? g.Smtp! : g.Name, member);
+                        Logged(g, add);
                     }
-                    catch (Exception ex) { errors.Add($"{Verb(add)} {g.Name} (Exchange): {ex.Message}"); }
+                    catch (Exception ex)
+                    {
+                        errors.Add($"{Verb(add)} {g.Name} (Exchange): {ex.Message}");
+                        Refused(g, add, ex.Message);
+                    }
                 }
             }
         }
     }
 
     /// <summary>Writes the pending changes to a group's own Members list.</summary>
-    private async Task ApplyMemberChangesAsync(WriteTarget who, MembershipPlan plan, List<string> errors)
+    private async Task ApplyMemberChangesAsync(WriteTarget who, MembershipPlan plan, List<string> errors, ChangeLog? log)
     {
         var adds = plan.Members.Where(x => x.Add).Select(x => x.Member.Dn).ToList();
         var removes = plan.Members.Where(x => !x.Add).Select(x => x.Member.Dn).ToList();
         static string Count(int n) => n == 1 ? "1 member" : $"{n} members";
+        // One entry per direction, naming each member: they go in one write. When it is refused, the reason says
+        // how many went in anyway and which did not, so the entry does not guess.
+        string[] Named(bool add) => plan.Members.Where(x => x.Add == add)
+            .Select(x => $"• {x.Member.Name}  —  {x.Member.Dn}").ToArray();
+
+        if (plan.Members.Count > 0) log?.Section("Members");
         if (adds.Count > 0)
         {
             Step($"Adding {Count(adds.Count)}");
-            try { await _directory.AddMembersAsync(who.Dn, adds); }
-            catch (Exception ex) { errors.Add($"Add {adds.Count} member(s): {DirectoryService.Friendly(ex)}"); }
+            try
+            {
+                await _directory.AddMembersAsync(who.Dn, adds);
+                log?.Done($"Added {Count(adds.Count)}", Named(true));
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Add {adds.Count} member(s): {DirectoryService.Friendly(ex)}");
+                log?.Fail($"Add {Count(adds.Count)}", DirectoryService.Friendly(ex), Named(true));
+            }
         }
         if (removes.Count > 0)
         {
             Step($"Removing {Count(removes.Count)}");
-            try { await _directory.RemoveMembersAsync(who.Dn, removes); }
-            catch (Exception ex) { errors.Add($"Remove {removes.Count} member(s): {DirectoryService.Friendly(ex)}"); }
+            try
+            {
+                await _directory.RemoveMembersAsync(who.Dn, removes);
+                log?.Done($"Removed {Count(removes.Count)}", Named(false));
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Remove {removes.Count} member(s): {DirectoryService.Friendly(ex)}");
+                log?.Fail($"Remove {Count(removes.Count)}", DirectoryService.Friendly(ex), Named(false));
+            }
         }
     }
 
@@ -984,8 +1131,9 @@ public partial class EditPaneViewModel : ObservableObject
     /// Writes the pending direct-report changes. A direct report is the other user's <c>manager</c>, so each
     /// one is a write to THAT user — setting it to this user, or clearing it.
     /// </summary>
-    private async Task ApplyDirectReportChangesAsync(WriteTarget who, MembershipPlan plan, List<string> errors)
+    private async Task ApplyDirectReportChangesAsync(WriteTarget who, MembershipPlan plan, List<string> errors, ChangeLog? log)
     {
+        if (plan.Reports.Count > 0) log?.Section("Direct reports");
         foreach (var (r, add) in plan.Reports)
         {
             Step(add ? $"Adding direct report {r.Name}" : $"Removing direct report {r.Name}");
@@ -995,10 +1143,13 @@ public partial class EditPaneViewModel : ObservableObject
                     ? new PendingChange { Op = ChangeOp.Set, LdapName = "manager", FriendlyName = "Manager", Values = { who.Dn } }
                     : new PendingChange { Op = ChangeOp.Clear, LdapName = "manager", FriendlyName = "Manager" };
                 await _directory.ApplyChangesAsync(r.Dn, new[] { change });
+                log?.Done($"{(add ? "Added" : "Removed")} direct report {r.Name}", r.Dn,
+                    add ? $"Their manager is now {who.Title}." : "Their manager was cleared.");
             }
             catch (Exception ex)
             {
                 errors.Add($"{(add ? "Add direct report" : "Remove direct report")} {r.Name}: {DirectoryService.Friendly(ex)}");
+                log?.Fail($"{(add ? "Add" : "Remove")} direct report {r.Name}", DirectoryService.Friendly(ex), r.Dn);
             }
         }
     }
@@ -1040,11 +1191,12 @@ public partial class EditPaneViewModel : ObservableObject
     /// user's distribution lists, and reporting success.
     /// </summary>
     private readonly record struct WriteTarget(
-        string Dn, string Title, string? CloudUpn, string? CloudSid, string? ComputerName, bool IsUser, bool IsComputer);
+        string Dn, string Title, string? CloudUpn, string? CloudSid, string? ComputerName, bool IsUser, bool IsComputer, string Kind);
 
     /// <summary>Snapshots the current object. Null when nothing is loaded, so callers bail as they did before.</summary>
     private WriteTarget? CaptureTarget() =>
-        _dn is null ? null : new WriteTarget(_dn, Title, _cloudUpn, _cloudSid, _cloudComputerName, IsUser, IsComputer);
+        _dn is null ? null : new WriteTarget(_dn, Title, _cloudUpn, _cloudSid, _cloudComputerName, IsUser, IsComputer,
+            IsUser ? "User" : IsGroup ? "Group" : IsComputer ? "Computer" : "Object");
 
     /// <summary>Resolves the captured object's Entra object id (user by UPN, computer by name).</summary>
     /// <returns>The id, or null when the object genuinely has no Entra twin. Throws when the lookup FAILED —

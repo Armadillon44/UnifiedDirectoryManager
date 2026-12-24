@@ -313,7 +313,8 @@ public sealed class FakeDirectoryService : IDirectoryService
         new NotSupportedException($"FakeDirectoryService.{member} was called but is not stubbed. "
                                   + "Stub it deliberately rather than letting a test lean on a default.");
 
-    public ConnectionState? Current => null;
+    /// <summary>Null unless a test sets it, to see who a record says made a change.</summary>
+    public ConnectionState? Current { get; set; }
     public NameResolver? Resolver => null;
     public bool IsConnected => true;
 

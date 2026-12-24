@@ -339,8 +339,27 @@ public partial class CloudObjectDetailViewModel : ObservableObject
         if (toExchange && dirty.Any(p => p.Key == "roomList" && p.Value == "Yes"))
             lines.Add("Note: marking a group as a room list cannot be undone here. Exchange Online has no "
                       + "supported way to turn a room list back into an ordinary distribution list.");
-        if (!_dialogs.Confirm("Save cloud changes", $"Apply {dirty.Count} change(s) to “{row.DisplayName}”?", lines))
+        const string title = "Save cloud changes";
+        if (_dialogs.ConfirmSave(title, $"Apply {dirty.Count} change(s) to “{row.DisplayName}”?", lines) is not { } wantsLog)
             return;
+        string? logPath = null;
+        if (wantsLog && !ChangeLog.ChoosePath(_dialogs, title, row.DisplayName, out logPath)) return;
+        // Described before anything is awaited: the rows are replaced by the re-read after the save.
+        var log = logPath is null ? null : new ChangeLog($"{row.DisplayName} ({SourceLabel} {KindLabel.ToLowerInvariant()})", LogIdentity(row));
+        var edits = dirty.Select(DescribeForLog).ToList();
+        log?.Section("Properties");
+        // What the log adds to the closing status line. Its failure is an alert, and never the save's.
+        // Once only: an error after the log is written is not the save's, and must not rewrite it as a failure.
+        string FinishLog()
+        {
+            if (log is null) return string.Empty;
+            var finished = log;
+            log = null;
+            var problem = ChangeLog.TryWrite(logPath!, finished.Build(null, _graph.SignedInAccount, DateTime.Now));
+            if (problem is null) return $" Log saved to {logPath}.";
+            _dialogs.Alert("Change log", ChangeLog.WriteFailedMessage(logPath!, problem));
+            return string.Empty;
+        }
 
         IsBusy = true;
         try
@@ -352,7 +371,9 @@ public partial class CloudObjectDetailViewModel : ObservableObject
                 var identity = _exchangeGroupGuid ?? row.Get("primarySmtpAddress");
                 if (string.IsNullOrWhiteSpace(identity))
                 {
-                    Status = "This group has no identifier to save against."; IsBusy = false; return;
+                    const string noIdentity = "This group has no identifier to save against.";
+                    log?.Fail(edits, noIdentity);
+                    Status = noIdentity + FinishLog(); IsBusy = false; return;
                 }
                 var unchanged = await _exchange.SetDistributionGroupPropertiesAsync(identity, dirty);
                 // A row can be edited into a value Exchange considers identical. Counting those as saved
@@ -365,6 +386,10 @@ public partial class CloudObjectDetailViewModel : ObservableObject
                                     .Select(p => p.Label);
                     saved += $" {string.Join(", ", same)} already matched what was typed; Exchange ignores case and order.";
                 }
+                foreach (var e in edits)
+                    if (unchanged.Contains(e.Key!, StringComparer.OrdinalIgnoreCase)) log?.AlreadyMatched(e);
+                    else log?.Done(e);
+                saved += FinishLog();
                 IsBusy = false;
                 var reread = await LoadExchangeDetailAsync(row, mailbox: false, identityOverride: identity);
                 if (reread == ExchangeRead.Loaded)
@@ -396,17 +421,44 @@ public partial class CloudObjectDetailViewModel : ObservableObject
             var changes = dirty.ToDictionary(p => p.Key, p => string.IsNullOrWhiteSpace(p.Value) ? (string?)null : p.Value.Trim());
             if (row.Kind == CloudObjectKind.User) await _graph.UpdateUserAsync(row.Id, changes);
             else if (row.Kind == CloudObjectKind.Group) await _graph.UpdateGroupAsync(row.Id, changes);
-            else { Status = "This object type can't be edited."; IsBusy = false; return; }
+            else
+            {
+                const string notEditable = "This object type can't be edited.";
+                log?.Fail(edits, notEditable);
+                Status = notEditable + FinishLog(); IsBusy = false; return;
+            }
 
-            Status = $"Saved {changes.Count} change(s).";
+            foreach (var e in edits) log?.Done(e);
+            var logged = FinishLog();
             SetTarget(row); // re-read live state (also clears IsBusy via load)
+            // After, not before: re-targeting clears the status, so this used to be wiped before it was seen.
+            Status = $"Saved {changes.Count} change(s).{logged}";
         }
         catch (Exception ex)
         {
             AppLog.Instance.Error("Cloud property save failed.", ex);
-            Status = "Save failed: " + ex.Message;
+            log?.Fail(edits, ex.Message);
+            Status = "Save failed: " + ex.Message + FinishLog();
             IsBusy = false;
         }
+    }
+
+    /// <summary>How a log names the object: the address a person would know it by, and the ID that never changes.</summary>
+    private static string LogIdentity(CloudObjectRow row)
+    {
+        var address = new[] { "userPrincipalName", "primarySmtpAddress", "mail" }.Select(row.Get).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        return string.IsNullOrWhiteSpace(address) ? $"Object ID {row.Id}"
+            : string.IsNullOrWhiteSpace(row.Id) ? address! : $"{address}  —  {row.Id}";
+    }
+
+    /// <summary>A row as the log records it. A recipient list is recorded by address, which is what is written.</summary>
+    private static PropertyEdit DescribeForLog(CloudProperty p)
+    {
+        static IReadOnlyList<string> One(string? value) =>
+            string.IsNullOrWhiteSpace(value) || value == "—" ? Array.Empty<string>() : new[] { value.Trim() };
+        return p.Editor == CloudPropertyEditor.Recipients
+            ? new PropertyEdit(p.Label, p.Key, p.OriginalIdentities, p.Identities)
+            : new PropertyEdit(p.Label, p.Key, One(p.OriginalValue), One(p.Value));
     }
 
     /// <summary>

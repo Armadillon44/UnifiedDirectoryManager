@@ -383,6 +383,11 @@ pending. Cancel — or Esc — keeps you where you were. Browsing to another OU,
 list, leaves the edits in the pane rather than asking, because nothing is lost by keeping them there.
 Moving, or running a scenario on, the object being edited asks first too.
 
+*(2.3.11.)* **You can keep a log of a save.** The Save confirmation has a **Save a log of these changes**
+checkbox, unticked to begin with. Tick it and, once you confirm, you choose where to save the file; it opens
+on the operation log folder (**Settings ▸ Logs**, or the standard one). See
+[A log of the changes](#a-log-of-the-changes).
+
 *(2.3.9.)* **You can see when it is working.** While the pane saves, loads, or runs Enable, Disable, Unlock,
 Reset password or Move, a moving bar appears under the buttons saying what it is doing, for example
 "Removing from cloud group Sales-Team… (2 of 5)". Cloud and Exchange changes take a few seconds each, and
@@ -430,6 +435,54 @@ object…" when nothing is selected and "Loading…" while an object loads; the 
   reset tries ADSI `SetPassword` first and falls back to writing `unicodePwd` over the sealed
   channel, so it works without LDAPS. Unlock writes `lockoutTime = 0`. The new password is **never
   written to the log**.
+
+### A log of the changes
+
+*(2.3.11.)* Every save dialog has a **Save a log of these changes** checkbox: the Save confirmation in the
+edit pane and its pop-out windows, the **Save / Discard / Cancel** prompt for unsaved changes, and the Save
+confirmation on a cloud object's properties. The log is laid out like a scenario's operation log:
+
+```
+Unified Directory Manager — Change Log
+================================================================
+Object   : Jane Doe (User)
+           CN=Jane Doe,OU=Staff,DC=contoso,DC=net
+Saved by : CONTOSO\admin (Active Directory)
+Saved at : 2026-12-24 10:05:20
+
+=== Properties ===
+    1. Changed Job title (title)
+         Before : Buyer
+         After  : Senior Buyer
+    2. Cleared Office (physicalDeliveryOfficeName)
+         Before : HQ
+         After  : (not set)
+
+=== Group memberships ===
+    3. Added to group Marketing (On-prem)
+         CN=Marketing,OU=Groups,DC=contoso,DC=net
+    4. ✗ FAILED — Remove from group All Staff (Exchange)
+         allstaff@contoso.com
+         Reason : …
+
+----------------------------------------------------------------
+Summary  : 3 succeeded, 1 failed.
+```
+
+- **Each change shows the value it replaced**, so the log also says how to put it back. Groups, members and
+  managers are given by name with their DN, address or ID. Dates and group types are written out in words.
+- **It records what happened, not what was asked for.** A refused change is listed as failed, with the
+  reason. If the properties are refused, the log is still written and lists the group changes that were never
+  attempted. It doesn't claim that nothing was saved in that case, because AD stores a few attributes
+  separately from the rest: reload the object to see its values.
+- **"Before" is what the app read when it loaded the object.** If someone changed the object elsewhere in the
+  meantime, that value is not the one shown.
+- **Password-type values are never written.** An attribute such as a LAPS password shows as "(not recorded)".
+- If you close the file dialog, the app asks whether to save without a log. **Cancel** goes back with your
+  changes still on screen and nothing saved. A log that can't be written is reported and never undoes a save.
+
+Enable, Disable, Unlock, Reset password, Move, Rename and Bulk Edit have their own confirmations and don't
+offer the log.
 
 ## Renaming users
 
@@ -1501,7 +1554,7 @@ Everything lives under `%APPDATA%\UnifiedDirectoryManager\` and follows your Win
 - `Searches\` — saved searches.
 - `Scenarios\` — scenarios.
 - `Logs\` — the application log.
-- `OperationLogs\` — scenario operation logs and group-deletion records. Change this folder under
+- `OperationLogs\` — scenario operation logs, logs of saved changes and group-deletion records. Change this folder under
   **Settings ▸ Logs**; leave it blank to use the default.
 
 *(2.3.2.)* `settings.json` is written to a temporary file and renamed into place, so a crash or a full

@@ -8,6 +8,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <TextBlock x:Name="Heading" Grid.Row="0" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,8" />
         <Border Grid.Row="1" BorderBrush="#DDD" BorderThickness="1" Padding="8">
@@ -21,9 +22,12 @@
                 </ItemsControl>
             </ScrollViewer>
         </Border>
+        <CheckBox x:Name="LogCheck" Grid.Row="2" Margin="0,10,0,0"
+                  Content="Save a log of these changes"
+                  ToolTip="Lists every change with the value it replaced and whether it succeeded, as a text file. You choose where to save it next; it opens on the operation log folder from Settings." />
         <!-- Save is the default, so Enter keeps your work. Esc (and the title-bar close) is Cancel, which
              also keeps it: the only way to lose the changes is to choose Discard on purpose. -->
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button Content="Save" IsDefault="True" Click="OnSave" MinWidth="90" />
             <Button Content="Discard" Click="OnDiscard" MinWidth="90" Margin="8,0,0,0" />
             <Button Content="Cancel" IsCancel="True" MinWidth="90" Margin="8,0,0,0" />

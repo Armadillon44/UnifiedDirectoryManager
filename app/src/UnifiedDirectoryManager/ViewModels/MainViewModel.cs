@@ -307,6 +307,7 @@ public partial class MainViewModel : ObservableObject
         // When the edit pane commits a change (disable, attribute edit, group/member change),
         // refresh the list so it reflects the change (e.g. the greyed-out disabled state).
         Edit.ObjectChanged += () => _ = List.ReloadAsync();
+        Edit.ChangeLogSaved += path => StatusMessage = $"Log of the changes saved to {path}.";
         Edit.DnChanged += (oldDn, newDn, isGroup) => _ = RetargetMovedAsync(oldDn, newDn, isGroup);
     }
 

@@ -21,7 +21,11 @@ public partial class UnsavedChangesWindow : Window
     /// <summary>What the operator chose. Cancel unless Save or Discard was clicked.</summary>
     public UnsavedChoice Choice { get; private set; } = UnsavedChoice.Cancel;
 
-    private void OnSave(object sender, RoutedEventArgs e) { Choice = UnsavedChoice.Save; DialogResult = true; }
+    private void OnSave(object sender, RoutedEventArgs e)
+    {
+        Choice = LogCheck.IsChecked == true ? UnsavedChoice.SaveWithLog : UnsavedChoice.Save;
+        DialogResult = true;
+    }
 
     private void OnDiscard(object sender, RoutedEventArgs e) { Choice = UnsavedChoice.Discard; DialogResult = true; }
 }

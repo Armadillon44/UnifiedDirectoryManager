@@ -142,6 +142,14 @@ public sealed class DialogService : IDialogService
         return window.ShowDialog() == true;
     }
 
+    public bool? ConfirmSave(string title, string heading, IEnumerable<string> lines)
+    {
+        var window = new ConfirmWindow(title, heading, lines, offerLog: true) { Owner = Owner };
+        return window.ShowDialog() == true ? window.SaveLog : null;
+    }
+
+    public string OperationLogFolder => OperationLog.ResolveDirectory(_settings);
+
     public UnsavedChoice AskUnsavedChanges(string title, string heading, IEnumerable<string> lines)
     {
         var window = new UnsavedChangesWindow(title, heading, lines) { Owner = Owner };

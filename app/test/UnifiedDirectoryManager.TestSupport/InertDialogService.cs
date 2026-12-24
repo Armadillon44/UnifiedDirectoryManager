@@ -24,6 +24,12 @@ public class InertDialogService : IDialogService
     /// the operation to proceed, and a test of the refusal path can say so explicitly.</summary>
     public bool ConfirmAnswer { get; set; } = true;
 
+    /// <summary>Answers for the next confirmations, in order, used before falling back to <see cref="ConfirmAnswer"/>:
+    /// for a path that asks twice and is told yes, then no.</summary>
+    public Queue<bool> NextConfirmAnswers { get; } = new();
+
+    private bool Answer() => NextConfirmAnswers.TryDequeue(out var next) ? next : ConfirmAnswer;
+
     /// <summary>Every confirmation asked for, as (title, heading), in order.</summary>
     public List<(string Title, string Heading)> Confirmations { get; } = new();
 
@@ -43,8 +49,26 @@ public class InertDialogService : IDialogService
     {
         Confirmations.Add((title, heading));
         ConfirmationLines.Add(lines.ToList());
-        return ConfirmAnswer;
+        return Answer();
     }
+
+    /// <summary>Whether the operator ticks "Save a log of these changes" in <see cref="ConfirmSave"/>. Off, as it starts.</summary>
+    public bool SaveLogAnswer { get; set; }
+
+    /// <summary>How many of <see cref="Confirmations"/> were save confirmations, which offer the log checkbox.</summary>
+    public int SaveConfirmations { get; private set; }
+
+    /// <summary>Recorded and answered as <see cref="Confirm"/> is, so a save counts as one confirmation either way.</summary>
+    public virtual bool? ConfirmSave(string title, string heading, IEnumerable<string> lines)
+    {
+        SaveConfirmations++;
+        Confirmations.Add((title, heading));
+        ConfirmationLines.Add(lines.ToList());
+        return Answer() ? SaveLogAnswer : null;
+    }
+
+    /// <summary>The folder logs are offered in.</summary>
+    public string OperationLogFolder { get; set; } = "(the standard log folder)";
 
     /// <summary>What <see cref="ShowRenameGroup"/> returns: null is the operator cancelling the dialog.</summary>
     public GroupRenameOutcome? RenameOutcome { get; set; }

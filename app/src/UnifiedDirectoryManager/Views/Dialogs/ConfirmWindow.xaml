@@ -8,6 +8,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <TextBlock x:Name="Heading" Grid.Row="0" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,8" />
         <Border Grid.Row="1" BorderBrush="#DDD" BorderThickness="1" Padding="8">
@@ -21,7 +22,11 @@
                 </ItemsControl>
             </ScrollViewer>
         </Border>
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+        <!-- Only when the confirmation is for a save; every other use leaves it out. -->
+        <CheckBox x:Name="LogCheck" Grid.Row="2" Margin="0,10,0,0" Visibility="Collapsed"
+                  Content="Save a log of these changes"
+                  ToolTip="Lists every change with the value it replaced and whether it succeeded, as a text file. You choose where to save it next; it opens on the operation log folder from Settings." />
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button Content="OK" IsDefault="True" Click="OnOk" MinWidth="90" />
             <Button Content="Cancel" IsCancel="True" MinWidth="90" />
         </StackPanel>
