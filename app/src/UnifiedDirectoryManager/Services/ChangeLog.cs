@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text;
+using UnifiedDirectoryManager.Models;
 
 namespace UnifiedDirectoryManager.Services;
 
@@ -9,7 +10,53 @@ namespace UnifiedDirectoryManager.Services;
 /// <param name="Key">The real attribute name, shown in brackets. Null for a setting that is not one attribute.</param>
 /// <param name="Before">The previous values; empty when it was not set.</param>
 /// <param name="After">The new values; empty when it is being cleared.</param>
-public sealed record PropertyEdit(string Label, string? Key, IReadOnlyList<string> Before, IReadOnlyList<string> After);
+public sealed record PropertyEdit(string Label, string? Key, IReadOnlyList<string> Before, IReadOnlyList<string> After)
+{
+    /// <summary>
+    /// Describes a change to one object, with the stored forms nobody can read (dates, group types, distinguished
+    /// names) spelled out.
+    /// </summary>
+    /// <param name="before">The attribute's values as stored, before the change. Not used for a yes/no setting,
+    /// where a change can only have been from the other state.</param>
+    public static PropertyEdit From(PendingChange change, IReadOnlyList<string> before)
+    {
+        static PropertyEdit Switch(string label, bool on) =>
+            new(label, null, new[] { on ? "off" : "on" }, new[] { on ? "on" : "off" });
+
+        switch (change.Op)
+        {
+            case ChangeOp.Protect or ChangeOp.Unprotect:
+                return Switch("Protect from accidental deletion", change.Op == ChangeOp.Protect);
+            case ChangeOp.SetPasswordNeverExpires or ChangeOp.UnsetPasswordNeverExpires:
+                return Switch("Password never expires", change.Op == ChangeOp.SetPasswordNeverExpires);
+            case ChangeOp.SetCannotChangePassword or ChangeOp.UnsetCannotChangePassword:
+                return Switch("User cannot change password", change.Op == ChangeOp.SetCannotChangePassword);
+        }
+
+        var ldap = change.LdapName;
+        var after = change.Op == ChangeOp.Clear ? new List<string>() : change.Values;
+        // No stored expiry and a stored "never" are the same thing to the account.
+        if (ldap.Equals("accountExpires", StringComparison.OrdinalIgnoreCase) && before.Count == 0) before = new[] { "0" };
+        return new PropertyEdit(AttributeCatalog.Friendly(ldap), ldap,
+            before.Where(v => !string.IsNullOrEmpty(v)).Select(v => Readable(ldap, v)).ToList(),
+            after.Where(v => !string.IsNullOrEmpty(v)).Select(v => Readable(ldap, v)).ToList());
+    }
+
+    private static string Readable(string ldapName, string value)
+    {
+        if (ldapName.Equals("accountExpires", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!long.TryParse(value, out var ticks)) return value;
+            if (ticks is 0 or long.MaxValue) return "Never";
+            try { return DateTime.FromFileTimeUtc(ticks).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture); }
+            catch (ArgumentOutOfRangeException) { return value; }
+        }
+        if (ldapName.Equals("groupType", StringComparison.OrdinalIgnoreCase) && GroupTypeClassifier.Describe(value) is { Length: > 0 } type)
+            return type;
+        // Name first, then the DN: the name is what a person reads, the DN is what puts it back.
+        return AttributeCatalog.Meta(ldapName).IsDnValued ? $"{NameResolver.RdnFallback(value)}  —  {value}" : value;
+    }
+}
 
 /// <summary>
 /// The optional record of one Save: every change, the value it replaced, and whether it went in. Laid out like a
@@ -25,21 +72,63 @@ public sealed class ChangeLog
 {
     public const string FileFilter = "Log files (*.log)|*.log|Text files (*.txt)|*.txt|All files (*.*)|*.*";
     public const string NotSet = "(not set)";
+    /// <summary>Stands in for a previous value that could not be read, so it is never mistaken for "not set".</summary>
+    public const string Unread = "(could not be read)";
 
     private const string EntryIndent = "    ";
     private const string DetailIndent = "         ";
 
-    private readonly string _subject;
-    private readonly string _identity;
+    private readonly List<string> _header = new();
     private readonly List<string> _body = new();
     private int _number;
+    private int _objectsFailed = -1; // -1 for a log about one object
+    private int _objects;
 
     /// <param name="subject">What was changed, e.g. "Jane Doe (User)".</param>
     /// <param name="identity">How the directory names it: a DN, or a cloud object ID or address.</param>
-    public ChangeLog(string subject, string identity)
+    public ChangeLog(string subject, string identity) =>
+        _header.AddRange(new[] { $"Object   : {subject}", $"           {identity}" });
+
+    private ChangeLog() { }
+
+    /// <summary>
+    /// A log about many objects given the same changes. The changes are listed once at the top; then
+    /// <see cref="StartObject"/> opens a block for each object, and the summary counts objects.
+    /// </summary>
+    public static ChangeLog ForBulkEdit(int objects, IReadOnlyList<PendingChange> changes)
     {
-        _subject = subject;
-        _identity = identity;
+        var log = new ChangeLog { _objectsFailed = 0 };
+        log._header.Add($"Objects  : {objects}");
+        var first = true;
+        foreach (var line in changes.SelectMany(Asked))
+        {
+            log._header.Add((first ? "Changes  : " : "           ") + line);
+            first = false;
+        }
+        return log;
+
+        static IEnumerable<string> Asked(PendingChange c)
+        {
+            switch (c.Op)
+            {
+                case ChangeOp.AddToGroups or ChangeOp.RemoveFromGroups:
+                    return c.Values.Select(dn => $"{(c.Op == ChangeOp.AddToGroups ? "Add to" : "Remove from")} group {NameResolver.RdnFallback(dn)}");
+                case ChangeOp.Enable: return new[] { "Enable account" };
+                case ChangeOp.Disable: return new[] { "Disable account" };
+                default:
+                    var edit = PropertyEdit.From(c, Array.Empty<string>());
+                    return new[] { edit.After.Count == 0 ? $"Clear {Named(edit)}" : $"Set {Named(edit)} to {string.Join("; ", Printable(edit.Key, edit.After))}" };
+            }
+        }
+    }
+
+    /// <summary>Starts an object's block in a log about many, numbering its entries from 1 as a scenario does.</summary>
+    public void StartObject(string title, string dn)
+    {
+        Section(title);
+        _body.Add(EntryIndent + dn);
+        _number = 0;
+        _objects++;
     }
 
     public int Succeeded { get; private set; }
@@ -93,10 +182,12 @@ public sealed class ChangeLog
     /// and it does not claim none went in: some attributes are written separately from the rest, so an error can
     /// arrive after part of the set has been stored.
     /// </summary>
-    public void Fail(IReadOnlyList<PropertyEdit> edits, string reason)
+    /// <param name="noun">What each edit is called: "change" when they are not all properties.</param>
+    public void Fail(IReadOnlyList<PropertyEdit> edits, string reason, string noun = "property change")
     {
         Failed++;
-        Entry($"✗ FAILED — {(edits.Count == 1 ? "1 property change" : $"{edits.Count} property changes, sent together")}");
+        if (_objectsFailed >= 0) _objectsFailed++;
+        Entry($"✗ FAILED — {(edits.Count == 1 ? $"1 {noun}" : $"{edits.Count} {noun}s, sent together")}");
         Values("Reason : ", new[] { reason });
         Detail("Not confirmed as written. Reload the object to see its current values.");
         foreach (var e in edits)
@@ -150,8 +241,7 @@ public sealed class ChangeLog
         var sb = new StringBuilder();
         sb.AppendLine("Unified Directory Manager — Change Log");
         sb.AppendLine(new string('=', 64));
-        sb.AppendLine($"Object   : {_subject}");
-        sb.AppendLine($"           {_identity}");
+        foreach (var line in _header) sb.AppendLine(line);
         var accounts = new List<string>();
         if (!string.IsNullOrWhiteSpace(directoryAccount)) accounts.Add($"{directoryAccount} (Active Directory)");
         if (!string.IsNullOrWhiteSpace(cloudAccount)) accounts.Add($"{cloudAccount} (Microsoft 365)");
@@ -162,8 +252,9 @@ public sealed class ChangeLog
         foreach (var line in _body) sb.AppendLine(line);
         sb.AppendLine();
         sb.AppendLine(new string('-', 64));
-        sb.AppendLine($"Summary  : {Succeeded} succeeded, {Failed} failed"
-                      + (NotAttempted > 0 ? $", {NotAttempted} not attempted." : "."));
+        sb.AppendLine(_objectsFailed >= 0
+            ? $"Summary  : {_objects - _objectsFailed} of {_objects} object(s) succeeded, {_objectsFailed} failed."
+            : $"Summary  : {Succeeded} succeeded, {Failed} failed" + (NotAttempted > 0 ? $", {NotAttempted} not attempted." : "."));
         return sb.ToString();
     }
 
@@ -172,10 +263,11 @@ public sealed class ChangeLog
     /// closing the file dialog asks whether to go on without a log rather than deciding for the operator.
     /// </summary>
     /// <param name="path">Where to write the log; null to save without one.</param>
+    /// <param name="prefix">What the suggested file name starts with.</param>
     /// <returns>False to abandon the save.</returns>
-    public static bool ChoosePath(IDialogService dialogs, string title, string subject, out string? path)
+    public static bool ChoosePath(IDialogService dialogs, string title, string subject, out string? path, string prefix = "changes")
     {
-        path = dialogs.PromptSaveFile(FileFilter, OperationLog.SuggestFileName("changes", subject, DateTime.Now), dialogs.OperationLogFolder);
+        path = dialogs.PromptSaveFile(FileFilter, OperationLog.SuggestFileName(prefix, subject, DateTime.Now), dialogs.OperationLogFolder);
         if (!string.IsNullOrWhiteSpace(path)) return true;
         path = null;
         return dialogs.Confirm(title, "No log location was chosen. Save the changes without a log?", new[]

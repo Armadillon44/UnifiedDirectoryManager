@@ -384,6 +384,27 @@ public sealed class DirectoryService : IDirectoryService
         }, cancellationToken);
     }
 
+    public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ReadAttributesAsync(
+        string distinguishedName, IReadOnlyCollection<string> ldapNames, CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyDictionary<string, IReadOnlyList<string>>>(() =>
+        {
+            using var entry = Required.CreateEntry(distinguishedName);
+            using var searcher = new DirectorySearcher(entry) { SearchScope = SearchScope.Base, Filter = "(objectClass=*)" };
+            foreach (var name in ldapNames) searcher.PropertiesToLoad.Add(name);
+            var result = searcher.FindOne() ?? throw new InvalidOperationException("Object not found: " + distinguishedName);
+
+            var values = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string prop in result.Properties.PropertyNames)
+            {
+                // Past about 1500 values AD renames the property ("memberOf;range=0-1499"); it is still that attribute.
+                // The plain name can come back too, empty, and must not replace the values.
+                var name = prop.Split(';')[0];
+                if (result.Properties[prop].Count > 0 && ldapNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    values[name] = result.Properties[prop].Cast<object?>().Select(v => v?.ToString() ?? string.Empty).ToList();
+            }
+            return values;
+        }, cancellationToken);
+
     public Task<ObjectBasicInfo> GetBasicInfoAsync(string distinguishedName, CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>
@@ -982,7 +1003,8 @@ public sealed class DirectoryService : IDirectoryService
 
     public async Task<BulkResult> BulkApplyAsync(
         IReadOnlyList<AdObjectRow> targets, IReadOnlyList<PendingChange> changes,
-        IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+        IProgress<int>? progress = null, CancellationToken cancellationToken = default,
+        Func<AdObjectRow, Task>? beforeEach = null)
     {
         AppLog.Instance.Info($"Bulk operation starting on {targets.Count} object(s): " +
                              string.Join("; ", changes.Select(c => c.Describe())));
@@ -992,6 +1014,7 @@ public sealed class DirectoryService : IDirectoryService
         foreach (var target in targets)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (beforeEach is not null) await beforeEach(target);
             try
             {
                 await Task.Run(() => ApplyChangesCore(target.DistinguishedName, changes), cancellationToken);

@@ -381,5 +381,35 @@ public sealed class FakeDirectoryService : IDirectoryService
     public Task DeleteObjectAsync(string distinguishedName, CancellationToken cancellationToken = default) => throw Unused();
     public Task ResetPasswordAsync(string distinguishedName, string newPassword, bool mustChangeAtNextLogon, bool unlock, CancellationToken cancellationToken = default) => throw Unused();
     public Task<UserCreateResult> CreateUserAsync(string ouDn, IReadOnlyDictionary<string, string> attributes, IEnumerable<string> groupDns, string? password, bool enabled, bool mustChangePassword, IReadOnlyList<string>? proxyAddresses = null, CancellationToken cancellationToken = default) => throw Unused();
-    public Task<BulkResult> BulkApplyAsync(IReadOnlyList<AdObjectRow> targets, IReadOnlyList<PendingChange> changes, IProgress<int>? progress = null, CancellationToken cancellationToken = default) => throw Unused();
+
+    /// <summary>One write per object through <see cref="ApplyChangesAsync"/>, a refused one failing only its own object, as the real one does.</summary>
+    public async Task<BulkResult> BulkApplyAsync(IReadOnlyList<AdObjectRow> targets, IReadOnlyList<PendingChange> changes, IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default, Func<AdObjectRow, Task>? beforeEach = null)
+    {
+        var items = new List<BulkItemResult>();
+        foreach (var t in targets)
+        {
+            if (beforeEach is not null) await beforeEach(t);
+            try { await ApplyChangesAsync(t.DistinguishedName, changes, cancellationToken); items.Add(new(t.DistinguishedName, t.Name, true, null)); }
+            catch (Exception ex) { items.Add(new(t.DistinguishedName, t.Name, false, ex.Message)); }
+        }
+        return new BulkResult(items);
+    }
+
+    /// <summary>Every ReadAttributesAsync: the object, the attributes asked for, and how many writes had been made by then.</summary>
+    public List<(string Dn, IReadOnlyCollection<string> Names, int WritesSoFar)> AttributeReads { get; } = new();
+
+    /// <summary>DNs whose attributes cannot be read.</summary>
+    public HashSet<string> FailReadsFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ReadAttributesAsync(string distinguishedName, IReadOnlyCollection<string> ldapNames, CancellationToken cancellationToken = default)
+    {
+        AttributeReads.Add((distinguishedName, ldapNames, Writes.Count));
+        if (FailReadsFor.Contains(distinguishedName))
+            return Task.FromException<IReadOnlyDictionary<string, IReadOnlyList<string>>>(new InvalidOperationException("no read access"));
+        var stored = Objects.TryGetValue(distinguishedName, out var attrs) ? attrs : Array.Empty<AdAttribute>();
+        return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<string>>>(
+            stored.Where(a => ldapNames.Contains(a.LdapName, StringComparer.OrdinalIgnoreCase) && a.RawValues.Count > 0)
+                  .ToDictionary(a => a.LdapName, a => (IReadOnlyList<string>)a.RawValues.ToList(), StringComparer.OrdinalIgnoreCase));
+    }
 }

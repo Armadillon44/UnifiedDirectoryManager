@@ -73,6 +73,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using UnifiedDirectoryManager.Models;
+using UnifiedDirectoryManager.Services;
 using UnifiedDirectoryManager.TestSupport;
 public class LogDialogs : InertDialogService {
     public FakeDirectoryService Watch;
@@ -80,6 +81,17 @@ public class LogDialogs : InertDialogService {
     public override string PromptSaveFile(string filter, string defaultFileName, string initialDirectory = null) {
         if (Watch != null) WritesWhenAsked = Watch.Writes.Count;
         return base.PromptSaveFile(filter, defaultFileName, initialDirectory);
+    }
+    public List<BulkResult> BulkResults = new List<BulkResult>();
+    public override void ShowBulkResult(BulkResult result) { BulkResults.Add(result); }
+}
+public static class BulkHook {
+    // The real service, not connected: every write fails, which is enough to see that the hook runs before each one.
+    public static List<string> Seen = new List<string>();
+    public static async Task<string> Run(DirectoryService service, AdObjectRow[] rows) {
+        var changes = new[] { new PendingChange { Op = ChangeOp.Enable } };
+        var r = await service.BulkApplyAsync(rows, changes, null, default, row => { Seen.Add(row.Name); return Task.CompletedTask; });
+        return string.Join(",", Seen) + "|" + r.FailureCount;
     }
 }
 public class LogGraph : InertGraphService {
@@ -365,6 +377,101 @@ $c.Dlg.NextConfirmAnswers.Enqueue($true); $c.Dlg.NextConfirmAnswers.Enqueue($fal
 SaveCloud $c
 Check 'backing out of a cloud save writes nothing'        0 $c.Graph.Updates.Count
 
+Write-Host "`n--- bulk edit ---"
+$Set = [UnifiedDirectoryManager.Models.ChangeOp]::Set
+$ANN = "CN=Ann Poe,OU=Staff,$DOM"; $BEN = "CN=Ben Fox,OU=Staff,$DOM"; $CAL = "CN=Cal Ray,OU=Staff,$DOM"
+function Person([string]$name, [string]$dn) {
+    $r = New-Object UnifiedDirectoryManager.Models.AdObjectRow -Property @{ Name = $name; DistinguishedName = $dn }
+    $r.GetType().GetProperty('Type').SetValue($r, $User); return $r
+}
+function NewBulk([string[]]$who = @('Ann', 'Ben', 'Cal')) {
+    $fake = New-Object UnifiedDirectoryManager.TestSupport.FakeDirectoryService
+    $fake.Objects[$ANN] = [UnifiedDirectoryManager.Models.AdAttribute[]]@($Fake::Attr('title', 'Buyer'), $Fake::Attr('company', 'LaCrosse'), $Fake::Attr('userAccountControl', '512'), (Multi 'memberOf' 'Member of' @($SALES)))
+    $fake.Objects[$BEN] = [UnifiedDirectoryManager.Models.AdAttribute[]]@($Fake::Attr('title', 'Analyst'), $Fake::Attr('userAccountControl', '66050'))
+    $fake.Objects[$CAL] = [UnifiedDirectoryManager.Models.AdAttribute[]]@($Fake::Attr('company', 'Danner'), $Fake::Attr('userAccountControl', '512'))
+    $cs = [System.Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject([UnifiedDirectoryManager.Services.ConnectionState])
+    $cs.GetType().GetProperty('Username').SetValue($cs, 'CONTOSO\admin'); $fake.Current = $cs
+    $dlg = New-Object LogDialogs; $dlg.Watch = $fake; $dlg.RecordAlerts = $true; $dlg.SaveLogAnswer = $true
+    $path = NewLogPath; $dlg.SaveFilePath = $path; $dlg.OperationLogFolder = 'C:\Standard\Logs'
+    $all = @{ Ann = (Person 'Ann Poe' $ANN); Ben = (Person 'Ben Fox' $BEN); Cal = (Person 'Cal Ray' $CAL) }
+    $rows = [UnifiedDirectoryManager.Models.AdObjectRow[]]@($who | ForEach-Object { $all[$_] })
+    $vm = [UnifiedDirectoryManager.ViewModels.BulkEditViewModel]::new($fake, $dlg, $rows)
+    return @{ Vm = $vm; Fake = $fake; Dlg = $dlg; Path = $path }
+}
+function Queue($b, [string]$ldap, [string]$value) {
+    $b.Vm.SelectedAttribute = @($b.Vm.Attributes | Where-Object { $_.LdapName -eq $ldap })[0]; $b.Vm.AttributeValue = $value
+    $b.Vm.AddSetChangeCommand.Execute($null)
+}
+function Groups($b, [bool]$add, [string]$name, [string]$dn) {
+    $b.Dlg.PickedObjects = Pick $name $dn
+    if ($add) { $b.Vm.AddGroupsCommand.Execute($null) } else { $b.Vm.RemoveGroupsCommand.Execute($null) }
+}
+function Apply($b) { [void](Run ($b.Vm.ApplyCommand.ExecuteAsync($null))) }
+# One object's block of the log, so a check cannot be satisfied by somebody else's.
+function Block([string]$text, [string]$name) { ([regex]::Match($text, "=== User: $name ===.*?(?==== |-{20}|$)")).Value }
+
+$b = NewBulk
+Queue $b 'title' 'Buyer'; Queue $b 'company' ''; Groups $b $true 'Sales' $SALES; Groups $b $false 'Marketing' $MKTG
+$b.Vm.AddDisableCommand.Execute($null)
+[void]$b.Fake.FailWritesFor.Add($CAL)
+Apply $b
+$text = Log $b.Path
+Check 'a bulk edit offers the log'                        1 $b.Dlg.SaveConfirmations
+Check '  the file dialog opens before anything is written' 0 $b.Dlg.WritesWhenAsked
+Check '  on the standard folder, named for the bulk edit' $true ((Safe { "$($b.Dlg.SaveFilePrompts[0].Item3)|$($b.Dlg.SaveFilePrompts[0].Item2)" }) -match '^C:\\Standard\\Logs\|bulk-edit-3 objects-\d{8}-\d{6}\.log$')
+Check 'it reads each object just before writing it'       "$ANN@0;$BEN@1;$CAL@2" (@($b.Fake.AttributeReads | ForEach-Object { "$($_.Item1)@$($_.Item3)" }) -join ';')
+Check '  and only what is being changed'                  'company,memberOf,title,userAccountControl' (Safe { (@($b.Fake.AttributeReads[0].Item2) | Sort-Object) -join ',' })
+Check 'the log lists the changes once, at the top'        $true ($text -like '*Objects  : 3 | Changes  : Set Job title (title) to Buyer | Clear Company | Add to group Sales | Remove from group Marketing | Disable account | Saved by : CONTOSO\admin (Active Directory)*')
+$annLog = Block $text 'Ann Poe'; $benLog = Block $text 'Ben Fox'; $calLog = Block $text 'Cal Ray'
+Check 'each object has its own block, numbered from 1'    $true (($annLog -like "*=== User: Ann Poe === | $ANN | 1. *5. *") -and ($benLog -like "*=== User: Ben Fox === | $BEN | 1. *5. *"))
+Check '  with the value it had'                           $true ($benLog -like '*Changed Job title (title) | Before : Analyst | After  : Buyer*')
+Check '  a value it already had is not called a change'   $true ($annLog -like '*No change needed: Job title (title) | Value  : Buyer*')
+Check '  a cleared value says what it was'                $true ($annLog -like '*Cleared Company | Before : LaCrosse | After  : (not set)*')
+Check '  one that was never set says so'                  $true ($benLog -like '*No change needed: Company | Value  : (not set)*')
+Check '  a group it joined'                               $true ($benLog -like "*Added to group Sales | $SALES*")
+Check '  a group it was already in'                       $true ($annLog -like "*No change needed: already in group Sales | $SALES*")
+Check '  a group it was not in to begin with'             $true ($annLog -like "*No change needed: was not in group Marketing | $MKTG*")
+Check '  an account it disabled'                          $true ($annLog -like '*Changed Account status | Before : Enabled | After  : Disabled*')
+Check '  one that was disabled already'                   $true ($benLog -like '*No change needed: Account status | Value  : Disabled*')
+Check 'a refused object is a failure, with the reason'    $true ($calLog -like "*1. X FAILED - 5 changes, sent together | Reason : the directory refused $CAL | Not confirmed as written.*")
+Check '  listing what was tried on it'                    $true ($calLog -like '*Company: Danner  ->  (not set)*Member of group Sales: no  ->  yes*Account status: Enabled  ->  Disabled*')
+Check '  and none of it as made'                          $false ($calLog -match 'Changed|Cleared|Added to')
+Check 'the summary counts objects'                        $true ($text -like '*Summary  : 2 of 3 object(s) succeeded, 1 failed.*')
+Check 'the window says where the log went'                "Done: 2 succeeded, 1 failed. Log saved to $($b.Path)." $b.Vm.Status
+Check '  and still shows the results'                     1 $b.Dlg.BulkResults.Count
+
+$b = NewBulk 'Ben'
+Queue $b 'title' 'Buyer'; Queue $b 'title' 'Senior Buyer'
+Groups $b $true 'Sales' $SALES; Groups $b $false 'Sales' $SALES
+[void]$b.Vm.AddEnableCommand.Execute($null); $b.Vm.AddDisableCommand.Execute($null)
+Apply $b
+$text = Log $b.Path
+Check 'one object: the file is named after it'            $true ((Safe { $b.Dlg.SaveFilePrompts[0].Item2 }) -like 'bulk-edit-Ben Fox-*')
+Check 'a second change starts from the first one''s result' $true ($text -like '*Before : Analyst | After  : Buyer*Before : Buyer | After  : Senior Buyer*')
+Check '  for groups too'                                  $true ($text -like '*Added to group Sales*Removed from group Sales*')
+Check '  and for the account'                             $true ($text -like '*Before : Disabled | After  : Enabled*Before : Enabled | After  : Disabled*')
+$b = NewBulk 'Ann'; [void]$b.Fake.FailReadsFor.Add($ANN)
+Queue $b 'title' 'Buyer'; Groups $b $true 'Sales' $SALES
+Apply $b
+$text = Log $b.Path
+Check 'an object that cannot be read is still changed'    1 $b.Fake.Writes.Count
+Check '  and the log does not guess what it had'          $true ($text -like '*Changed Job title (title) | Before : (could not be read) | After  : Buyer*Added to group Sales*')
+$b = NewBulk; $b.Dlg.SaveLogAnswer = $false
+Queue $b 'title' 'Buyer'
+Apply $b
+Check 'unticked, nothing is read first or logged'         '3|0|0|False' "$($b.Fake.Writes.Count)|$($b.Fake.AttributeReads.Count)|$($b.Dlg.SaveFilePrompts.Count)|$(Test-Path -LiteralPath $b.Path)"
+Check '  and the status is as it was'                     'Done: 3 succeeded, 0 failed.' $b.Vm.Status
+$b = NewBulk; $b.Dlg.SaveFilePath = $null; $b.Dlg.NextConfirmAnswers.Enqueue($true); $b.Dlg.NextConfirmAnswers.Enqueue($false)
+Queue $b 'title' 'Buyer'
+Apply $b
+Check 'backing out of the file dialog changes nobody'     '0|1' "$($b.Fake.Writes.Count)|$($b.Vm.Changes.Count)"
+$b = NewBulk; $b.Dlg.SaveFilePath = $tmp
+Queue $b 'title' 'Buyer'
+Apply $b
+Check 'a bulk log that cannot be written is reported'     $true ((Safe { $b.Dlg.Alerts[0].Item2 }) -like '*couldn''t be saved*')
+Check '  and the edit still counts as done'               'Done: 3 succeeded, 0 failed.' $b.Vm.Status
+Check 'the real service runs the hook before each object' 'Ann Poe,Ben Fox|2' (Run ([BulkHook]::Run((New-Object UnifiedDirectoryManager.Services.DirectoryService), [UnifiedDirectoryManager.Models.AdObjectRow[]]@((Person 'Ann Poe' $ANN), (Person 'Ben Fox' $BEN)))))
+
 Write-Host "`n--- the real dialogs ---"
 $app = [UnifiedDirectoryManager.App]::new(); $app.ShutdownMode = 'OnExplicitShutdown'; $app.InitializeComponent()
 $V = [System.Windows.Visibility]
@@ -393,6 +500,14 @@ $box.IsChecked = $true; Press $w 'OnSave'
 Check '  ticked, it is a save with a log'                 $Choice::SaveWithLog $w.Choice
 Press $w 'OnDiscard'
 Check '  and Discard is still Discard'                    $Choice::Discard $w.Choice
+$w.Close(); Pump
+
+# The bulk window's status now carries a path. It must wrap, not push Apply and Close out of the window.
+$b = NewBulk; $b.Vm.Status = 'Done: 3 succeeded, 0 failed. Log saved to ' + ('C:\A long folder name\' * 12) + 'bulk-edit.log.'
+$w = [UnifiedDirectoryManager.Views.Dialogs.BulkEditWindow]::new(); $w.DataContext = $b.Vm; Show $w
+$close = $w.FindName('CloseButton'); $right = Safe { $close.TranslatePoint([System.Windows.Point]::new($close.ActualWidth, 0), $w.Content).X }
+Check 'a long log path leaves the bulk buttons in view'   $true ($close.ActualWidth -ge 90 -and $right -le ($w.Content.ActualWidth + 1))
+Check '  and wraps'                                       $true ($w.FindName('StatusText').ActualHeight -gt 30)
 $w.Close(); Pump
 
 # The folder the file dialog opens on: the one from Settings, else the standard one.

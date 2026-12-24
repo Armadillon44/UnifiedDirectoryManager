@@ -10,7 +10,7 @@ Built with **WPF on .NET 10**. Ships as a **self-contained, single-file `.exe`**
 
 > **On master, not yet released (to be 2.3.11) — keep a log of a save.**
 >
-> Every save dialog has a **Save a log of these changes** checkbox. Tick it and, once you confirm, you choose
+> Every save dialog, **Bulk Edit** included, has a **Save a log of these changes** checkbox. Tick it and, once you confirm, you choose
 > where to save a text file listing each change, the value it replaced, and whether it succeeded, laid out
 > like a scenario's operation log and in the same folder by default. A save that stops partway still leaves
 > its log, and password-type values are never written.

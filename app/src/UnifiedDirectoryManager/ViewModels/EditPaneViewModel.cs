@@ -647,49 +647,9 @@ public partial class EditPaneViewModel : ObservableObject
         else _dialogs.Alert("Change log", ChangeLog.WriteFailedMessage(path, problem));
     }
 
-    /// <summary>
-    /// A property change as the log records it: the friendly name, the attribute, and its values before and after,
-    /// with the stored forms nobody can read (dates, group types, distinguished names) spelled out.
-    /// </summary>
-    private PropertyEdit DescribeForLog(PendingChange change)
-    {
-        static PropertyEdit Switch(string label, bool on) =>
-            new(label, null, new[] { on ? "off" : "on" }, new[] { on ? "on" : "off" });
-
-        switch (change.Op)
-        {
-            case ChangeOp.Protect or ChangeOp.Unprotect:
-                return Switch("Protect from accidental deletion", change.Op == ChangeOp.Protect);
-            case ChangeOp.SetPasswordNeverExpires or ChangeOp.UnsetPasswordNeverExpires:
-                return Switch("Password never expires", change.Op == ChangeOp.SetPasswordNeverExpires);
-            case ChangeOp.SetCannotChangePassword or ChangeOp.UnsetCannotChangePassword:
-                return Switch("User cannot change password", change.Op == ChangeOp.SetCannotChangePassword);
-        }
-
-        var ldap = change.LdapName;
-        var before = _loadedValues.TryGetValue(ldap, out var loaded) ? loaded : Array.Empty<string>();
-        var after = change.Op == ChangeOp.Clear ? new List<string>() : change.Values;
-        // No stored expiry and a stored "never" are the same thing to the account.
-        if (ldap.Equals("accountExpires", StringComparison.OrdinalIgnoreCase) && before.Count == 0) before = new[] { "0" };
-        return new PropertyEdit(AttributeCatalog.Friendly(ldap), ldap,
-            before.Where(v => !string.IsNullOrEmpty(v)).Select(v => Readable(ldap, v)).ToList(),
-            after.Where(v => !string.IsNullOrEmpty(v)).Select(v => Readable(ldap, v)).ToList());
-    }
-
-    private static string Readable(string ldapName, string value)
-    {
-        if (ldapName.Equals("accountExpires", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!long.TryParse(value, out var ticks)) return value;
-            if (ticks is 0 or long.MaxValue) return "Never";
-            try { return DateTime.FromFileTimeUtc(ticks).ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture); }
-            catch (ArgumentOutOfRangeException) { return value; }
-        }
-        if (ldapName.Equals("groupType", StringComparison.OrdinalIgnoreCase) && GroupTypeClassifier.Describe(value) is { Length: > 0 } type)
-            return type;
-        // Name first, then the DN: the name is what a person reads, the DN is what puts it back.
-        return AttributeCatalog.Meta(ldapName).IsDnValued ? $"{NameResolver.RdnFallback(value)}  —  {value}" : value;
-    }
+    /// <summary>A property change as the log records it, with the value this object was loaded with as its "before".</summary>
+    private PropertyEdit DescribeForLog(PendingChange change) =>
+        PropertyEdit.From(change, _loadedValues.TryGetValue(change.LdapName, out var loaded) ? loaded : Array.Empty<string>());
 
     /// <summary>Moves the busy message on to a save's next change: "Removing from cloud group Sales… (2 of 5)".</summary>
     private void Step(string doing) =>

@@ -235,7 +235,17 @@ public interface IDirectoryService
         string? password, bool enabled, bool mustChangePassword,
         IReadOnlyList<string>? proxyAddresses = null, CancellationToken cancellationToken = default);
 
+    /// <param name="beforeEach">Awaited for each object immediately before it is written. Must not throw.</param>
     Task<BulkResult> BulkApplyAsync(
         IReadOnlyList<AdObjectRow> targets, IReadOnlyList<PendingChange> changes,
-        IProgress<int>? progress = null, CancellationToken cancellationToken = default);
+        IProgress<int>? progress = null, CancellationToken cancellationToken = default,
+        Func<AdObjectRow, Task>? beforeEach = null);
+
+    /// <summary>
+    /// One object's current values for the named attributes, as stored. An attribute with no value is absent. For
+    /// when a few values are wanted and <see cref="LoadObjectAsync"/>, which reads everything and resolves every
+    /// name, would be slow over many objects.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ReadAttributesAsync(
+        string distinguishedName, IReadOnlyCollection<string> ldapNames, CancellationToken cancellationToken = default);
 }

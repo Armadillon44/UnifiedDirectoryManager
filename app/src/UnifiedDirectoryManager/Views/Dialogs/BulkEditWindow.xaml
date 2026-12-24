@@ -66,12 +66,13 @@
                      Value="{Binding Progress}" />
 
         <DockPanel Grid.Row="4">
-            <TextBlock Text="{Binding Status}" Foreground="#666" VerticalAlignment="Center" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="Apply" Command="{Binding ApplyCommand}"
+            <!-- Buttons dock first so they always keep their width; a long status (a log's path) wraps into what is left. -->
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="8,0,0,0">
+                <Button x:Name="ApplyButton" Content="Apply" Command="{Binding ApplyCommand}"
                         IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}" MinWidth="90" />
-                <Button Content="Close" IsCancel="True" MinWidth="90" />
+                <Button x:Name="CloseButton" Content="Close" IsCancel="True" MinWidth="90" />
             </StackPanel>
+            <TextBlock x:Name="StatusText" Text="{Binding Status}" Foreground="#666" VerticalAlignment="Center" TextWrapping="Wrap" />
         </DockPanel>
     </Grid>
 </Window>

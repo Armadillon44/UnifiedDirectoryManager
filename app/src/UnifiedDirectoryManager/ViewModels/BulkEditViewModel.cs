@@ -75,8 +75,13 @@ public partial class BulkEditViewModel : ObservableObject
     {
         if (Changes.Count == 0) { _dialogs.Alert("Bulk edit", "Add at least one change first."); return; }
 
-        var lines = new[] { $"Apply to {TargetCount} object(s):" }.Concat(Changes.Select(c => "• " + c.Describe()));
-        if (!_dialogs.Confirm("Confirm bulk changes", $"This will modify {TargetCount} object(s).", lines))
+        const string title = "Confirm bulk changes";
+        var changes = Changes.ToList();
+        var lines = new[] { $"Apply to {TargetCount} object(s):" }.Concat(changes.Select(c => "• " + c.Describe()));
+        if (_dialogs.ConfirmSave(title, $"This will modify {TargetCount} object(s).", lines) is not { } wantsLog)
+            return;
+        string? logPath = null;
+        if (wantsLog && !ChangeLog.ChoosePath(_dialogs, title, TargetCount == 1 ? Targets[0].Name : $"{TargetCount} objects", out logPath, "bulk-edit"))
             return;
 
         IsBusy = true;
@@ -85,9 +90,23 @@ public partial class BulkEditViewModel : ObservableObject
         try
         {
             var progress = new Progress<int>(n => { Progress = n; Status = $"Applied to {n}/{TargetCount}…"; });
-            var result = await _directory.BulkApplyAsync(Targets, Changes.ToList(), progress);
+            // The values being replaced, read for the log just before each object is written. Without a log, a bulk
+            // edit reads nothing first, and stays as quick as it was.
+            var before = new Dictionary<string, IReadOnlyDictionary<string, IReadOnlyList<string>>?>(StringComparer.OrdinalIgnoreCase);
+            var wanted = BulkChangeLog.AttributesToRead(changes);
+            Func<AdObjectRow, Task>? readFirst = logPath is null ? null
+                : async target => before[target.DistinguishedName] = await ReadForLogAsync(target, wanted);
+
+            var result = await _directory.BulkApplyAsync(Targets, changes, progress, beforeEach: readFirst);
             Applied = result.SuccessCount > 0;
             Status = $"Done: {result.SuccessCount} succeeded, {result.FailureCount} failed.";
+            if (logPath is not null)
+            {
+                var text = BulkChangeLog.Create(Targets, changes, before, result)
+                    .Build(_directory.Current?.Username ?? "(unknown)", null, DateTime.Now);
+                if (ChangeLog.TryWrite(logPath, text) is { } problem) _dialogs.Alert("Change log", ChangeLog.WriteFailedMessage(logPath, problem));
+                else Status += $" Log saved to {logPath}.";
+            }
             _dialogs.ShowBulkResult(result);
         }
         catch (Exception ex)
@@ -96,5 +115,16 @@ public partial class BulkEditViewModel : ObservableObject
             _dialogs.Alert("Bulk edit failed", Status);
         }
         finally { IsBusy = false; }
+    }
+
+    /// <summary>An object's current values, or null when they cannot be read: the log then says so, and the change still goes ahead.</summary>
+    private async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>?> ReadForLogAsync(AdObjectRow target, IReadOnlyList<string> ldapNames)
+    {
+        try { return await _directory.ReadAttributesAsync(target.DistinguishedName, ldapNames); }
+        catch (Exception ex)
+        {
+            AppLog.Instance.Warn($"Could not read {target.DistinguishedName} for the change log: {DirectoryService.Friendly(ex)}");
+            return null;
+        }
     }
 }
