@@ -1,7 +1,8 @@
 # Rename users and groups
 
-Status: **group rename built (2026-11-16) and user rename built (2026-12-17); neither tried yet against a live
-DC or tenant.**
+Status: **shipped in 2.3.10** (tag `v2.3.10`, 2026-12-17; groups built 2026-11-16, users 2026-12-17). **Tested
+successfully on the live domain** by the maintainer (reported 2026-12-24). Which kinds of rename were tried was not
+recorded, so the individual questions under *Risks to validate* stay open until someone confirms them.
 
 Built for users (2026-12-17):
 
@@ -370,7 +371,9 @@ named check.
 
 ## Risks to validate (no DC or tenant was available)
 
-Still open: nothing below has been checked against the real environment yet.
+Rename has since been tested successfully on the live domain (reported 2026-12-24). That shows the AD write works;
+it does not by itself answer the questions below, which concern the sync, delegated rights and the cloud side.
+Strike each one as it is confirmed.
 
 - Whether `SynchronizeUpnForManagedUsers` is enabled in the tenant.
 - Whether `mailNickname` is populated on-prem. `AttributeCatalog` lists it, but the schema may not carry it.
