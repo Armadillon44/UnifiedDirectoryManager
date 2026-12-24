@@ -8,12 +8,12 @@ the things ADUC never had: reusable **new-user templates**, GUI **advanced searc
 Built with **WPF on .NET 10**. Ships as a **self-contained, single-file `.exe`** for **win-x64** and
 **win-arm64** — no .NET install required on the target machine (Windows 10 / 11).
 
-> **On master, not yet released (to be 2.3.11) — keep a log of a save.**
+> **v2.3.11 — keep a log of a save.**
 >
-> Every save dialog, **Bulk Edit** included, has a **Save a log of these changes** checkbox. Tick it and, once you confirm, you choose
-> where to save a text file listing each change, the value it replaced, and whether it succeeded, laid out
-> like a scenario's operation log and in the same folder by default. A save that stops partway still leaves
-> its log, and password-type values are never written.
+> Every save dialog, **Bulk Edit** included, has a **Save a log of these changes** checkbox. Tick it and, once
+> you confirm, you choose where to save a text file listing each change, the value it replaced, and whether
+> it succeeded, laid out like a scenario's operation log and in the same folder by default. A save that stops
+> partway still leaves its log, and password-type values are never written.
 >
 > **v2.3.10 — rename users and groups, and every user form has the same fields.**
 >
